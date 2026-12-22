@@ -21,6 +21,7 @@ CREATE TABLE IF NOT EXISTS firings (
     which TEXT NOT NULL,
     labels TEXT NOT NULL,
     annotations TEXT NOT NULL,
+    search TEXT NOT NULL,
     source TEXT NOT NULL,
     PRIMARY KEY (fingerprint, started)
 );
@@ -33,35 +34,56 @@ KEEP = dt.timedelta(days=365)
 
 
 def record(db: DB, alerts: list[dict[str, Any]], now: str) -> None:
-    """Keep one good read. An alert missing for ``GONE_AFTER`` ended when it was last seen; one
-    that comes back with the same start was never gone."""
+    """Keep one good read. An alert missing for ``GONE_AFTER`` of unbroken reads ended when it was
+    last seen; one that comes back with the same start was never gone."""
     at = dt.datetime.fromisoformat(now)
+    gone = alertmanager.stamp(at - GONE_AFTER)
+    since = str(db.get("reading_since", ""))
+    if not since or last_read(db) < gone:  # time nobody was reading says nothing about an alert
+        since = now
+        db.put("reading_since", since)
     with db.tx() as c:
         for a in alerts:
-            labels = a["labels"]
+            labels, started = a["labels"], alertmanager.stamp(a["startsAt"])
+            # two Prometheus servers can disagree on the start, and Alertmanager keeps the earliest
+            c.execute(
+                "UPDATE OR REPLACE firings SET started = ?1"
+                " WHERE fingerprint = ?2 AND ended IS NULL AND started > ?1",
+                (started, a["fingerprint"]),
+            )
             c.execute(
                 "INSERT INTO firings"
-                " (fingerprint, started, seen, name, which, labels, annotations, source)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
+                " (fingerprint, started, seen, name, which, labels, annotations, search,"
+                " source) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
                 " ON CONFLICT (fingerprint, started) DO UPDATE SET seen = excluded.seen,"
-                " annotations = excluded.annotations, ended = NULL",
+                " annotations = excluded.annotations, search = excluded.search, ended = NULL",
                 (
                     a["fingerprint"],
-                    alertmanager.stamp(a["startsAt"]),
+                    started,
                     now,
                     labels.get("alertname", "Alert"),
                     words.which(labels),
                     json.dumps(labels),
                     json.dumps(a["annotations"]),
+                    " ".join([*labels.values(), *a["annotations"].values()]),
                     a.get("generatorURL", ""),
                 ),
             )
-        c.execute(
-            "UPDATE firings SET ended = seen WHERE ended IS NULL AND seen < ?",
-            (alertmanager.stamp(at - GONE_AFTER),),
-        )
+        if since <= gone:
+            c.execute("UPDATE firings SET ended = seen WHERE ended IS NULL AND seen < ?", (gone,))
         c.execute("DELETE FROM firings WHERE ended < ?", (alertmanager.stamp(at - KEEP),))
     db.put("read", now)
+
+
+def clear(db: DB, fingerprint: str, ended: str) -> None:
+    """Alertmanager itself said this one has cleared, so there is no need to wait and see."""
+    db.run(
+        "UPDATE firings SET ended = max(started, ?)"
+        " WHERE fingerprint = ? AND ended IS NULL AND started <= ?",
+        ended,
+        fingerprint,
+        ended,
+    )
 
 
 def last_read(db: DB) -> str:
@@ -77,7 +99,7 @@ def latest(db: DB, fingerprint: str) -> dict[str, Any] | None:
 
 def ended(db: DB, q: str, page: int) -> tuple[list[dict[str, Any]], int]:
     """One page of what has cleared, the last to clear first, and how many match in all."""
-    where = "ended IS NOT NULL AND found(?, name, which, annotations)"
+    where = "ended IS NOT NULL AND found(?, search)"
     total = db.one(f"SELECT COUNT(*) AS n FROM firings WHERE {where}", q)["n"]  # nosec B608
     rows = db.all(
         f"SELECT * FROM firings WHERE {where}"  # nosec B608 - a constant

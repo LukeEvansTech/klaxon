@@ -20,7 +20,8 @@ this file holds what the code does not say.
 - **A failed read is never an all-clear.** `/` and `/api/v1/now` answer 502, and no alert is ended
   in the history because of one.
 - **An alert that is missing has not cleared yet.** An Alertmanager that restarted knows nothing
-  for about a minute, so an alert ends after three minutes, at the time it was last seen.
+  for about a minute, so an alert ends after three minutes of unbroken reads without it, at the
+  time it was last seen, or at once when Alertmanager's webhook says it resolved.
 - **A notification no phone took is a 5xx.** Alertmanager then tries again, and its failure metric
   is what tells a person that push is broken. Never answer 200 for `off` or `failed`.
 - **Alertmanager decides what is sent.** No routing, grouping or repeating is copied here.

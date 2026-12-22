@@ -22,8 +22,10 @@ def main() -> None:
     if sys.argv[1:] == ["push-test"]:
         print(push.report(push.test(db, s.common)))
         return
+    port = int(os.environ.get("PORT", "8080"))
+    # no access log: a phone registers at an address that holds its whole device token
     app = create_app(s, db, start_reading=True)
-    uvicorn.run(app, host="0.0.0.0", port=int(os.environ.get("PORT", "8080")))  # nosec B104
+    uvicorn.run(app, host="0.0.0.0", port=port, access_log=False)  # nosec B104
 
 
 if __name__ == "__main__":

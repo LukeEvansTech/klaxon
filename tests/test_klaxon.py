@@ -67,6 +67,13 @@ def test_a_silence_covers_that_alert_alone_and_can_be_ended(app, am):
     assert len(app.now()["firing"]) == 2 and not am.silences
 
 
+def test_a_silence_spares_an_alert_with_the_same_labels_and_more(app, am):
+    one = am.fire("Backup", "warning", group="c")
+    am.fire("Backup", "warning", group="c", device="db")
+    app.web.post(f"/api/v1/alerts/{one}/silence", json={"hours": 4})
+    assert [a["which"] for a in app.now()["firing"]] == ["db"]
+
+
 def test_a_silence_made_elsewhere_is_not_ended_here(app, am):
     one = am.fire("Hushed", "critical", device="a")
     am.hush("Sam", "known", device="a")
@@ -113,6 +120,8 @@ def test_an_alert_that_clears_moves_to_the_history(app, am):
     one = am.fire("Gone", "warning", hours=2)
     read(app, am, 0)
     am.clear(one)
+    now = app.web.get(f"/api/v1/alerts/{one}").json()
+    assert (now["state_label"], now["ended_at"]) == ("Not reported just now", None)
     read(app, am, 2)
     assert store.ended(app.db, "", 1)[1] == 0  # an Alertmanager that restarted looks the same
     read(app, am, 4)
@@ -126,11 +135,48 @@ def test_an_alert_that_comes_back_with_the_same_start_never_cleared(app, am):
     am.fire("Back", "warning", hours=2)
     read(app, am, 0)
     held, am.held = am.held, []
-    read(app, am, 10)
+    for minute in (2, 4, 6):
+        read(app, am, minute)
     assert store.ended(app.db, "back", 1)[1] == 1
     am.held = held
-    read(app, am, 11)
+    read(app, am, 7)
     assert store.ended(app.db, "", 1)[1] == 0
+
+
+def test_time_nobody_was_reading_ends_nothing(app, am):
+    one = am.fire("Still", "critical", hours=2)
+    read(app, am, 0)
+    am.clear(one)
+    read(app, am, 60)  # the first read after an hour's outage, of an Alertmanager just restarted
+    assert store.ended(app.db, "", 1)[1] == 0
+    read(app, am, 62)
+    read(app, am, 64)
+    assert store.ended(app.db, "", 1)[1] == 1
+
+
+def test_a_start_that_moves_earlier_is_the_same_firing(app, am):
+    am.fire("Two servers", "warning", hours=1)
+    read(app, am, 0)
+    am.held[-1]["startsAt"] = z(NOW - dt.timedelta(hours=1, minutes=5))
+    for minute in (2, 4, 6):
+        read(app, am, minute)
+    assert app.db.one("SELECT COUNT(*) AS n FROM firings WHERE name = 'Two servers'")["n"] == 1
+
+
+def test_alertmanagers_word_that_it_cleared_is_taken_at_once(app, am):
+    one = am.fire("Gone", "warning", hours=2)
+    app.now()
+    am.clear(one)
+    hook(app, told("resolved", one, alertname="Gone"))
+    assert app.web.get(f"/api/v1/alerts/{one}").json()["state_label"] == "Cleared"
+
+
+def test_the_history_is_searched_by_what_it_says(app, am):
+    one = am.fire("Gone", "warning", hours=2, notes={"summary": "The café is dark"})
+    app.now()
+    store.clear(app.db, one, z(NOW)[:19] + "Z")
+    found = {q: store.ended(app.db, q, 1)[1] for q in ("cafe dark", "gone", "summary")}
+    assert found == {"cafe dark": 1, "gone": 1, "summary": 0}
 
 
 def test_a_failed_read_ends_nothing(app, am):
@@ -187,6 +233,15 @@ def test_a_group_partly_cleared_is_told_by_what_still_fires(app):
     assert (app.sent[0].title, app.sent[0].open) == ("Warning: Off", "alerts/a2")
 
 
+def test_a_mixed_group_is_told_by_its_worst(app):
+    hook(
+        app,
+        told("firing", "a1", alertname="DiskSlow", severity="warning"),
+        told("firing", "a2", alertname="HostDown", severity="critical"),
+    )
+    assert (app.sent[0].title, app.sent[0].priority) == ("Critical: HostDown (2)", 1)
+
+
 def test_a_title_annotation_replaces_the_alert_name(app):
     hook(app, told("firing", "a1", alertname="X", severity="info"), title="The wash has finished")
     hook(app, told("resolved", "a1", alertname="X", severity="info"), title="The wash has finished")
@@ -237,6 +292,7 @@ def frozen(got):
 def test_the_phones_fixtures_are_real_answers(app, am, request):
     ids = example(am)
     for hours, name, which in ((6, "HostDown", "press-01"), (30, "DiskSlow", "vault-01")):
+        over = (NOW - dt.timedelta(hours=hours - 1)).strftime("%Y-%m-%dT%H:%M:%SZ")
         store.record(
             app.db,
             [
@@ -247,8 +303,9 @@ def test_the_phones_fixtures_are_real_answers(app, am, request):
                     "annotations": {"summary": f"{which} needed a look."},
                 }
             ],
-            (NOW - dt.timedelta(hours=hours - 1)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            over,
         )
+        store.clear(app.db, f"{hours:016x}", over)
     app.now()
     for file, path in (
         ("now", "now"),

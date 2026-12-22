@@ -12,10 +12,10 @@ from fieldkit.db import DB
 from fieldkit.db import fingerprint as digest
 
 from . import alertmanager, store, words
+from .alertmanager import HOURS
 from .config import Settings
 
 log = logging.getLogger(__name__)
-HOURS = {4: "4 hours", 24: "1 day", 168: "1 week"}  # how long a silence made here may last
 UNREAD = "Alertmanager did not answer, so what is firing now is not known."
 
 
@@ -70,17 +70,18 @@ def live(a: dict[str, Any]) -> dict[str, Any]:
 
 
 def past(row: dict[str, Any]) -> dict[str, Any]:
-    """An alert that has cleared, from the history."""
-    end = row["ended"] or row["seen"]
-    took = dt.datetime.fromisoformat(end) - dt.datetime.fromisoformat(row["started"])
+    """An alert from the history. One with no end has only gone missing: Alertmanager restarted,
+    or it cleared a moment ago."""
+    end = row["ended"]
+    took = dt.datetime.fromisoformat(end or row["seen"]) - dt.datetime.fromisoformat(row["started"])
     return {
         **_common(row["fingerprint"], row["labels"], row["annotations"], row["source"]),
-        "state_label": "Cleared",
-        "tone": "ok",
+        "state_label": "Cleared" if end else "Not reported just now",
+        "tone": "ok" if end else "warn",
         "quiet": False,
         "started_at": row["started"],
         "ended_at": end,
-        "lasted": pages.duration(max(0.0, took.total_seconds())),
+        "lasted": pages.duration(max(0.0, took.total_seconds())) if end else None,
         "silence": None,
         "silence_for": [],
     }
@@ -127,7 +128,9 @@ def now(db: DB, s: Settings) -> dict[str, Any]:
     """The whole board: what is firing, worst first and the newest of each first, then what fires
     but is told to nobody."""
     found = _read(db, s)
-    shown = sorted((a for a in found if _shown(a)), key=lambda a: a["startsAt"], reverse=True)
+    shown = sorted(
+        (a for a in found if _shown(a)), key=lambda a: alertmanager.stamp(a["startsAt"])
+    )[::-1]
     shown.sort(key=lambda a: words.rank(a["labels"]))
     alerts = [live(a) for a in shown]
     notices = []
@@ -158,21 +161,17 @@ def one(db: DB, s: Settings, fingerprint: str) -> dict[str, Any]:
 def silence(db: DB, s: Settings, fingerprint: str, hours: int) -> dict[str, Any]:
     if hours not in HOURS:
         raise api.Problem(422, "Silence an alert for 4 hours, 1 day or 1 week")
-    a = _firing(db, s, fingerprint)
+    a, held = _firing(db, s, fingerprint)
     if a["status"]["silencedBy"]:
         raise api.Problem(409, "This alert is already silenced")
-    _write(
-        lambda: alertmanager.silence(
-            s.alertmanager, a["labels"], hours, f"Silenced for {HOURS[hours]} from Klaxon"
-        )
-    )
+    _write(lambda: alertmanager.silence(s.alertmanager, a, held, hours))
     return one(db, s, fingerprint)
 
 
 def end_silence(db: DB, s: Settings, fingerprint: str) -> dict[str, Any]:
     """End every silence on the alert, when all were made here. One made elsewhere may cover
     other alerts or be managed by something that would make it again."""
-    a = _firing(db, s, fingerprint)
+    a, _ = _firing(db, s, fingerprint)
     if not a["silences"]:
         raise api.Problem(409, "This alert is not silenced")
     if any(held["createdBy"] != alertmanager.BY for held in a["silences"]):
@@ -182,10 +181,12 @@ def end_silence(db: DB, s: Settings, fingerprint: str) -> dict[str, Any]:
     return one(db, s, fingerprint)
 
 
-def _firing(db: DB, s: Settings, fingerprint: str) -> dict[str, Any]:
-    for a in _read(db, s):
+def _firing(db: DB, s: Settings, fingerprint: str) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """The alert, and everything else that fires."""
+    held = _read(db, s)
+    for a in held:
         if a["fingerprint"] == fingerprint:
-            return a
+            return a, held
     raise api.Problem(409, "This alert has already cleared")
 
 
@@ -200,12 +201,15 @@ def _write(call: Any) -> None:
 def tell(db: DB, s: Settings, group: dict[str, Any]) -> str:
     """One webhook call from Alertmanager as one alert on the phone. A group that clears replaces
     the alert that said it fired."""
+    for a in group["alerts"]:
+        if a["status"] == "resolved":
+            store.clear(db, a["fingerprint"], alertmanager.stamp(a["endsAt"]))
     title, body, about, firing = words.notification(group)
     alone = f"alerts/{about[0]['fingerprint']}" if len(about) == 1 else ""
-    worst = min(words.rank(a["labels"]) for a in about)
+    worst = words.rank(about[0]["labels"])
     priority = notify.QUIET if not firing else notify.HIGH if worst == 0 else notify.NORMAL
     return notify.send(
-        s.common.apprise_urls,
+        "",  # the phone alone: another channel's answer would hide whether a phone took it
         title,
         body,
         s.common.link(f"/{alone}"),

@@ -29,6 +29,7 @@ def main() -> None:
         ]
     ):
         began_at = NOW - dt.timedelta(hours=began)
+        over = alertmanager.stamp(began_at + dt.timedelta(hours=lasted))
         store.record(
             db,
             [
@@ -39,8 +40,9 @@ def main() -> None:
                     "annotations": {"summary": f"{which} needed a look."},
                 }
             ],
-            alertmanager.stamp(began_at + dt.timedelta(hours=lasted)),
+            over,
         )
+        store.clear(db, f"{n:016x}", over)
     am = Alertmanager()
     example(am)
     alertmanager.net.request = am.request  # type: ignore[assignment]

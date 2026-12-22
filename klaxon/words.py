@@ -50,9 +50,10 @@ def said(annotations: dict[str, str]) -> str:
 
 def notification(group: dict[str, Any]) -> tuple[str, str, list[dict[str, Any]], bool]:
     """The title and body for one webhook call, the alerts it is about, and whether they fire.
+    The worst comes first and names the severity.
     A group with one alert still firing is told as firing, about that one."""
     firing = [a for a in group["alerts"] if a["status"] == "firing"]
-    about = firing or group["alerts"]
+    about = sorted(firing or group["alerts"], key=lambda a: rank(a["labels"]))
     first = about[0]
     given = group.get("commonAnnotations", {}).get("title", "").strip()
     name = given or first["labels"].get("alertname", "Alert")

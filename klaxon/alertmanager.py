@@ -8,6 +8,7 @@ from typing import Any
 from fieldkit import net
 
 BY = "Klaxon"  # who a silence made here is by; only these can be ended here
+HOURS = {4: "4 hours", 24: "1 day", 168: "1 week"}  # how long a silence made here may last
 RETRY = net.Retry(attempts=2, deadline=8)  # a person is waiting for the page
 STAMP = "%Y-%m-%dT%H:%M:%SZ"
 
@@ -40,8 +41,16 @@ def _silenced(found: list[dict[str, Any]]) -> bool:
     return any(a["status"]["silencedBy"] for a in found)
 
 
-def silence(base: str, labels: dict[str, str], hours: int, comment: str) -> None:
-    """Silence the one alert with exactly these labels."""
+def silence(base: str, a: dict[str, Any], held: list[dict[str, Any]], hours: int) -> None:
+    """Silence the alert ``a`` alone. A silence on its labels also covers any alert that has all
+    of them and more, so the labels only such a one has are matched as empty."""
+    labels = a["labels"]
+    also = {
+        name
+        for other in held
+        if labels.items() <= other["labels"].items()
+        for name in other["labels"].keys() - labels.keys()
+    }
     start = dt.datetime.now(dt.timezone.utc)
     net.request(
         "POST",
@@ -49,12 +58,12 @@ def silence(base: str, labels: dict[str, str], hours: int, comment: str) -> None
         json_body={
             "matchers": [
                 {"name": k, "value": v, "isRegex": False, "isEqual": True}
-                for k, v in sorted(labels.items())
+                for k, v in sorted({**labels, **dict.fromkeys(also, "")}.items())
             ],
             "startsAt": stamp(start),
             "endsAt": stamp(start + dt.timedelta(hours=hours)),
             "createdBy": BY,
-            "comment": comment,
+            "comment": f"Silenced for {HOURS[hours]} from Klaxon",
         },
         retry=RETRY,
     )

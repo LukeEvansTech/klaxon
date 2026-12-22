@@ -72,7 +72,7 @@ class Alertmanager:
             a["status"]["silencedBy"] = [
                 s["id"]
                 for s in self.silences.values()
-                if all(a["labels"].get(m["name"]) == m["value"] for m in s["matchers"])
+                if all(a["labels"].get(m["name"], "") == m["value"] for m in s["matchers"])
             ]
         return self.held
 
