@@ -40,7 +40,8 @@ def test_alertmanager_down_is_an_error_and_never_an_empty_board(app, am):
 def test_a_missing_watchdog_is_said(app, am):
     am.held.clear()
     assert "Watchdog" in app.now()["notices"][0]
-    assert "Watchdog" in app.web.get("/").text
+    page = app.web.get("/").text
+    assert "Watchdog" in page and "Nothing needs you" not in page
 
 
 def test_what_nobody_is_told_about_is_apart_and_says_why(app, am):
