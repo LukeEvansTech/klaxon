@@ -1,0 +1,44 @@
+{% extends "fieldkit_base.html" %} {% import "fieldkit_page.html" as p %}
+{% block title %}{{ a.name if a else "Alert" }}{% endblock %}
+{% block main %}
+{% if not a %}
+{{ p.page_head("Alert", level=1, crumbs=[("Now", "/"), ("Alert", "")]) }}
+{{ p.error("This alert could not be shown", failed, "Open Now", "/") }}
+{% else %}
+{{ p.page_head(a.name, level=1, sub=a.which, crumbs=[("Now", "/"), (a.name, "")], wrap=true) }}
+<section class="panel pad stack">
+  {% if a.text %}<p>{{ a.text }}</p>{% endif %}
+  {% if a.summary and a.summary != a.text %}<p class="muted">{{ a.summary }}</p>{% endif %}
+  <dl class="facts">
+    <dt>State</dt><dd>{{ p.badge(a.state_label, a.tone) }}</dd>
+    <dt>Severity</dt><dd>{{ a.severity_label }}</dd>
+    <dt>Started</dt><dd class="num">{{ p.when(a.started_at) }}</dd>
+    {% if a.ended_at %}
+    <dt>Cleared</dt><dd class="num">{{ p.when(a.ended_at) }}, after {{ a.lasted }}</dd>
+    {% endif %}
+    {% if a.silence and a.silence.ends_at %}
+    <dt>Silenced until</dt><dd class="num">{{ p.when(a.silence.ends_at) }}</dd>
+    <dt>Silenced by</dt><dd>{{ a.silence.by or "Unknown" }}{% if a.silence.comment and not a.silence.ours %}: {{ a.silence.comment }}{% endif %}</dd>
+    {% endif %}
+  </dl>
+  <div class="row">
+    {% if a.silence and a.silence.ours %}
+    <form method="post" action="/alerts/{{ a.id }}/silence/end">{{ p.button("End silence", "primary") }}</form>
+    {% elif not a.silence %}
+    {% for choice in a.silence_for %}
+    <form method="post" action="/alerts/{{ a.id }}/silence">
+      <input type="hidden" name="hours" value="{{ choice.hours }}">
+      {{ p.button("Silence for " ~ choice.label) }}
+    </form>
+    {% endfor %}
+    {% endif %}
+    {% if a.runbook_url %}<a class="btn" href="{{ fk.href(a.runbook_url) }}">Open runbook</a>{% endif %}
+    {% if a.source_url %}<a class="btn" href="{{ fk.href(a.source_url) }}">Open query</a>{% endif %}
+  </div>
+</section>
+<section class="panel" aria-labelledby="labels">
+  {{ p.panel_head("Labels", a.labels | length, id="labels") }}
+  <dl class="facts pad">{% for l in a.labels %}<dt>{{ l.name }}</dt><dd>{{ l.value }}</dd>{% endfor %}</dl>
+</section>
+{% endif %}
+{% endblock %}

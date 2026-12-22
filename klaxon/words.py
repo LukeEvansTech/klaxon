@@ -1,0 +1,76 @@
+"""What an alert is called and how it is told: pure functions over Alertmanager's own fields."""
+
+from __future__ import annotations
+
+import re
+from typing import Any
+
+SEVERITIES = {  # label: (word, tone), the worst first
+    "critical": ("Critical", "bad"),
+    "warning": ("Warning", "warn"),
+    "info": ("Info", "plain"),
+}
+# The label that says which one of several alike this is, the most telling first.
+WHICH = (
+    "friendly_name name appliance loop device host_name cronjob job_name deployment statefulset"
+    " daemonset persistentvolumeclaim target site"
+).split()
+_POD_ADDRESS = re.compile(r"\d+\.\d+\.\d+\.\d+:\d+")  # the exporter's own, never the subject
+NAMED = 5  # how many of a group are named in one notification
+
+
+def severity(labels: dict[str, str]) -> tuple[str, str]:
+    raw = labels.get("severity", "")
+    return SEVERITIES.get(raw, (raw.capitalize() or "Alert", "plain"))
+
+
+def rank(labels: dict[str, str]) -> int:
+    order = list(SEVERITIES)
+    raw = labels.get("severity", "")
+    return order.index(raw) if raw in order else len(order)
+
+
+def which(labels: dict[str, str]) -> str:
+    for key in WHICH:
+        if labels.get(key):
+            return labels[key]
+    instance = labels.get("instance", "")
+    if instance and not _POD_ADDRESS.fullmatch(instance):
+        return instance
+    return labels.get("pod") or labels.get("namespace", "")
+
+
+def said(annotations: dict[str, str]) -> str:
+    """The alert's own words, the fullest first."""
+    for key in ("description", "summary", "message"):
+        if annotations.get(key, "").strip():
+            return annotations[key].strip()
+    return ""
+
+
+def notification(group: dict[str, Any]) -> tuple[str, str, list[dict[str, Any]], bool]:
+    """The title and body for one webhook call, the alerts it is about, and whether they fire.
+    The worst comes first and names the severity.
+    A group with one alert still firing is told as firing, about that one."""
+    firing = [a for a in group["alerts"] if a["status"] == "firing"]
+    about = sorted(firing or group["alerts"], key=lambda a: rank(a["labels"]))
+    first = about[0]
+    given = group.get("commonAnnotations", {}).get("title", "").strip()
+    name = given or first["labels"].get("alertname", "Alert")
+    if len(about) > 1:
+        name = f"{name} ({len(about)})"
+    if not firing:
+        title = f"Cleared: {name}"
+    elif given:
+        title = name  # written to stand by itself
+    else:
+        title = f"{severity(first['labels'])[0]}: {name}"
+    if len(about) == 1:
+        facts = [which(first["labels"]), said(first["annotations"])]
+        # the words often name it already
+        body = facts[1] if facts[0] in facts[1] else " · ".join(f for f in facts if f)
+    else:
+        names = list(dict.fromkeys(filter(None, (which(a["labels"]) for a in about))))
+        more = [f"{len(names) - NAMED} more"] if len(names) > NAMED else []
+        body = " · ".join(names[:NAMED] + more) or said(first["annotations"])
+    return title, body, about, bool(firing)

@@ -1,0 +1,73 @@
+"""Alertmanager's own API (v2): what is firing, what is silenced, and making or ending a silence."""
+
+from __future__ import annotations
+
+import datetime as dt
+from typing import Any
+
+from fieldkit import net
+
+BY = "Klaxon"  # who a silence made here is by; only these can be ended here
+HOURS = {4: "4 hours", 24: "1 day", 168: "1 week"}  # how long a silence made here may last
+RETRY = net.Retry(attempts=2, deadline=8)  # a person is waiting for the page
+STAMP = "%Y-%m-%dT%H:%M:%SZ"
+
+
+def stamp(when: str | dt.datetime) -> str:
+    """Any time Alertmanager gives, to the second in UTC, so two stamps compare as text."""
+    if isinstance(when, str):
+        when = dt.datetime.fromisoformat(when)
+    return when.astimezone(dt.timezone.utc).strftime(STAMP)
+
+
+def now() -> str:
+    return stamp(dt.datetime.now(dt.timezone.utc))
+
+
+def _get(base: str, path: str) -> Any:
+    return net.request("GET", f"{base}/api/v2/{path}", retry=RETRY).json()
+
+
+def alerts(base: str) -> list[dict[str, Any]]:
+    """Every alert it holds, each with its silences whole under ``silences``."""
+    found = _get(base, "alerts")
+    held = {s["id"]: s for s in _get(base, "silences")} if _silenced(found) else {}
+    for a in found:
+        a["silences"] = [held[i] for i in a["status"]["silencedBy"] if i in held]
+    return found
+
+
+def _silenced(found: list[dict[str, Any]]) -> bool:
+    return any(a["status"]["silencedBy"] for a in found)
+
+
+def silence(base: str, a: dict[str, Any], held: list[dict[str, Any]], hours: int) -> None:
+    """Silence the alert ``a`` alone. A silence on its labels also covers any alert that has all
+    of them and more, so the labels only such a one has are matched as empty."""
+    labels = a["labels"]
+    also = {
+        name
+        for other in held
+        if labels.items() <= other["labels"].items()
+        for name in other["labels"].keys() - labels.keys()
+    }
+    start = dt.datetime.now(dt.timezone.utc)
+    net.request(
+        "POST",
+        f"{base}/api/v2/silences",
+        json_body={
+            "matchers": [
+                {"name": k, "value": v, "isRegex": False, "isEqual": True}
+                for k, v in sorted({**labels, **dict.fromkeys(also, "")}.items())
+            ],
+            "startsAt": stamp(start),
+            "endsAt": stamp(start + dt.timedelta(hours=hours)),
+            "createdBy": BY,
+            "comment": f"Silenced for {HOURS[hours]} from Klaxon",
+        },
+        retry=RETRY,
+    )
+
+
+def end_silence(base: str, silence_id: str) -> None:
+    net.request("DELETE", f"{base}/api/v2/silence/{silence_id}", retry=RETRY)

@@ -1,0 +1,338 @@
+"""What Klaxon promises: a failed read is never an all-clear, a notification that reached nobody is
+never called delivered, and a silence covers the one alert it was asked for."""
+
+import datetime as dt
+import json
+import re
+import sqlite3
+from pathlib import Path
+
+import pytest
+from klaxon import board, store, words
+
+from .estate import NOW, example, group, told, z
+
+FIXTURES = Path(__file__).parent / "fixtures" / "phone"
+
+
+def names(alerts):
+    return [a["name"] for a in alerts]
+
+
+def test_the_board_is_worst_first_and_the_newest_of_each_first(app, am):
+    am.fire("Old", "warning", hours=9)
+    am.fire("Bad", "critical", hours=20)
+    am.fire("New", "warning", hours=1)
+    am.fire("Odd", "page")
+    got = app.now()
+    assert names(got["firing"]) == ["Bad", "New", "Old", "Odd"]
+    assert got["quiet"] == [] and got["notices"] == []
+
+
+def test_alertmanager_down_is_an_error_and_never_an_empty_board(app, am):
+    am.down = True
+    got = app.web.get("/api/v1/now")
+    assert got.status_code == 502 and "did not answer" in got.json()["error"]
+    page = app.web.get("/")
+    assert page.status_code == 502 and "Nothing needs you" not in page.text
+
+
+def test_a_missing_watchdog_is_said(app, am):
+    am.held.clear()
+    assert "Watchdog" in app.now()["notices"][0]
+    assert "Watchdog" in app.web.get("/").text
+
+
+def test_what_nobody_is_told_about_is_apart_and_says_why(app, am):
+    am.fire("Hushed", "critical", device="a")
+    am.hush("Sam", "known", device="a")
+    am.fire("Covered", "warning", inhibited=True)
+    am.fire("Unrouted", "critical", receiver="monitoring/null")
+    got = app.now()
+    assert got["firing"] == []
+    assert {a["name"]: a["state_label"] for a in got["quiet"]} == {
+        "Hushed": "Silenced",
+        "Covered": "Covered by another alert",
+        "Unrouted": "Critical, not sent",
+    }
+
+
+def test_a_silence_covers_that_alert_alone_and_can_be_ended(app, am):
+    one = am.fire("DeviceOffline", "warning", device="a")
+    am.fire("DeviceOffline", "warning", device="b")
+    got = app.web.post(f"/api/v1/alerts/{one}/silence", json={"hours": 24})
+    assert got.status_code == 200 and got.json()["silence"]["ours"] is True
+    assert [a["which"] for a in app.now()["firing"]] == ["b"]
+    assert app.web.post(f"/api/v1/alerts/{one}/silence", json={"hours": 4}).status_code == 409
+    assert app.web.delete(f"/api/v1/alerts/{one}/silence").json()["silence"] is None
+    assert len(app.now()["firing"]) == 2 and not am.silences
+
+
+def test_a_silence_spares_an_alert_with_the_same_labels_and_more(app, am):
+    one = am.fire("Backup", "warning", group="c")
+    am.fire("Backup", "warning", group="c", device="db")
+    app.web.post(f"/api/v1/alerts/{one}/silence", json={"hours": 4})
+    assert [a["which"] for a in app.now()["firing"]] == ["db"]
+
+
+def test_a_silence_made_elsewhere_is_not_ended_here(app, am):
+    one = am.fire("Hushed", "critical", device="a")
+    am.hush("Sam", "known", device="a")
+    am.hush("Klaxon", "ours", device="a")
+    got = app.web.delete(f"/api/v1/alerts/{one}/silence")
+    assert got.status_code == 409 and len(am.silences) == 2
+    assert app.web.get(f"/api/v1/alerts/{one}").json()["silence"]["ours"] is False
+
+
+@pytest.mark.parametrize("hours", [0, 5, 100000])
+def test_only_the_offered_lengths_are_taken(app, am, hours):
+    one = am.fire("A", "warning")
+    got = app.web.post(f"/api/v1/alerts/{one}/silence", json={"hours": hours})
+    assert got.status_code == 422 and not am.silences
+
+
+def test_a_refusal_shows_on_the_alerts_own_page(app, am):
+    one = am.fire("A", "warning", device="a")
+    am.hush("Sam", "known", device="a")
+    page = app.web.post(f"/alerts/{one}/silence", data={"hours": 4})
+    assert page.status_code == 409 and "already silenced" in page.text
+
+
+def test_another_sites_page_cannot_silence_or_forge(app, am):
+    one = am.fire("A", "warning")
+    evil = {"Origin": "https://evil.example"}
+    for path, body in (
+        (f"/api/v1/alerts/{one}/silence", {"hours": 4}),
+        ("/hooks/alertmanager", group(told("firing", one, alertname="A"))),
+    ):
+        assert app.web.post(path, json=body, headers=evil).status_code == 403
+    assert not am.silences and not app.sent
+
+
+def reads(app, am, first, last):
+    for minute in range(first, last + 1):
+        read(app, am, minute)
+
+
+def read(app, am, minutes):
+    store.record(
+        app.db,
+        am.alerts(),
+        (NOW + dt.timedelta(minutes=minutes)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+    )
+
+
+def test_an_alert_that_clears_moves_to_the_history(app, am):
+    one = am.fire("Gone", "warning", hours=2)
+    read(app, am, 0)
+    am.clear(one)
+    now = app.web.get(f"/api/v1/alerts/{one}").json()
+    assert (now["state_label"], now["ended_at"]) == ("Not reported just now", None)
+    reads(app, am, 1, 2)
+    assert store.ended(app.db, "", 1)[1] == 0  # an Alertmanager that restarted looks the same
+    reads(app, am, 3, 4)
+    got = app.web.get("/api/v1/history").json()["items"][0]
+    assert (got["name"], got["state_label"], got["lasted"]) == ("Gone", "Cleared", "2 h")
+    # its notification may be tapped long after
+    assert app.web.get(f"/api/v1/alerts/{one}").json()["state_label"] == "Cleared"
+
+
+def test_an_alert_that_comes_back_with_the_same_start_never_cleared(app, am):
+    am.fire("Back", "warning", hours=2)
+    read(app, am, 0)
+    held, am.held = am.held, []
+    reads(app, am, 1, 6)
+    assert store.ended(app.db, "back", 1)[1] == 1
+    am.held = held
+    read(app, am, 7)
+    assert store.ended(app.db, "", 1)[1] == 0
+
+
+@pytest.mark.parametrize("back", [2, 60])
+def test_time_nobody_was_reading_ends_nothing(app, am, back):
+    one = am.fire("Still", "critical", hours=2)
+    read(app, am, 0)
+    am.clear(one)
+    read(app, am, back)  # the first read after the outage, of an Alertmanager just restarted
+    reads(app, am, back + 1, back + 2)
+    assert store.ended(app.db, "", 1)[1] == 0
+    reads(app, am, back + 3, back + 4)
+    assert store.ended(app.db, "", 1)[1] == 1
+
+
+def test_a_start_that_moves_earlier_is_the_same_firing(app, am):
+    am.fire("Two servers", "warning", hours=1)
+    read(app, am, 0)
+    am.held[-1]["startsAt"] = z(NOW - dt.timedelta(hours=1, minutes=5))
+    reads(app, am, 1, 6)
+    assert app.db.one("SELECT COUNT(*) AS n FROM firings WHERE name = 'Two servers'")["n"] == 1
+
+
+def test_alertmanagers_word_that_it_cleared_is_taken_at_once(app, am):
+    one = am.fire("Gone", "warning", hours=2)
+    app.now()
+    am.clear(one)
+    hook(app, told("resolved", one, alertname="Gone"))
+    assert app.web.get(f"/api/v1/alerts/{one}").json()["state_label"] == "Cleared"
+
+
+def test_a_history_that_cannot_be_written_hides_nothing(app, am, monkeypatch):
+    def full(*_):
+        raise sqlite3.OperationalError("database or disk is full")
+
+    am.fire("Down", "critical")
+    monkeypatch.setattr(store, "record", full)
+    monkeypatch.setattr(store, "clear", full)
+    assert names(app.now()["firing"]) == ["Down"]
+    assert hook(app, told("resolved", "a1", alertname="Gone")).is_success
+
+
+def test_the_history_is_searched_by_what_it_says(app, am):
+    one = am.fire("Gone", "warning", hours=2, notes={"summary": "The café is dark"})
+    app.now()
+    store.clear(app.db, one, z(NOW)[:19] + "Z")
+    found = {q: store.ended(app.db, q, 1)[1] for q in ("cafe dark", "gone", "summary")}
+    assert found == {"cafe dark": 1, "gone": 1, "summary": 0}
+
+
+def test_a_failed_read_ends_nothing(app, am):
+    am.fire("Still", "warning")
+    app.now()
+    am.down = True
+    with pytest.raises(board.Unread):
+        board.now(app.db, app.s)
+    assert store.ended(app.db, "", 1)[1] == 0
+
+
+def test_an_unknown_alert_is_a_404_and_a_wrong_address_never_reaches_alertmanager(app):
+    assert app.web.get("/api/v1/alerts/abc123").status_code == 404
+    assert app.web.get("/api/v1/alerts/../silences").status_code in (404, 422)
+    assert app.web.get("/api/v1/alerts/NOPE").status_code == 422
+
+
+def hook(app, *alerts, **more):
+    return app.web.post("/hooks/alertmanager", json=group(*alerts, **more))
+
+
+def test_one_alert_opens_itself_and_a_group_opens_the_board(app):
+    notes = {"summary": "It is down.", "description": "It is down and stays down."}
+    hook(app, told("firing", "a1", notes, alertname="Down", severity="critical", name="web"))
+    many = [
+        told("firing", f"b{n}", alertname="Off", severity="warning", device=f"d{n}")
+        for n in range(7)
+    ]
+    hook(app, *many)
+    one, group_ = app.sent
+    assert (one.title, one.body) == ("Critical: Down", "web · It is down and stays down.")
+    assert (one.open, one.priority) == ("alerts/a1", 1)
+    assert one.link == "https://klaxon.example/alerts/a1"
+    assert (group_.title, group_.open, group_.priority) == ("Warning: Off (7)", "now", 0)
+    assert group_.body == "d0 · d1 · d2 · d3 · d4 · 2 more"
+
+
+def test_a_group_that_clears_is_quiet_and_replaces_what_it_said(app):
+    key = "x" * 80
+    hook(app, told("firing", "a1", alertname="Down", severity="critical"), key=key + "1")
+    hook(app, told("resolved", "a1", alertname="Down", severity="critical"), key=key + "1")
+    hook(app, told("firing", "a2", alertname="Other", severity="critical"), key=key + "2")
+    fired, cleared, other = app.sent
+    assert (cleared.title, cleared.priority) == ("Cleared: Down", -1)
+    assert fired.collapse == cleared.collapse != other.collapse and len(other.collapse) <= 64
+
+
+def test_a_group_partly_cleared_is_told_by_what_still_fires(app):
+    hook(
+        app,
+        told("resolved", "a1", alertname="Off", severity="critical", device="a"),
+        told("firing", "a2", alertname="Off", severity="warning", device="b"),
+    )
+    assert (app.sent[0].title, app.sent[0].open) == ("Warning: Off", "alerts/a2")
+
+
+def test_a_mixed_group_is_told_by_its_worst(app):
+    hook(
+        app,
+        told("firing", "a1", alertname="DiskSlow", severity="warning"),
+        told("firing", "a2", alertname="HostDown", severity="critical"),
+    )
+    assert (app.sent[0].title, app.sent[0].priority) == ("Critical: HostDown (2)", 1)
+
+
+def test_a_title_annotation_replaces_the_alert_name(app):
+    hook(app, told("firing", "a1", alertname="X", severity="info"), title="The wash has finished")
+    hook(app, told("resolved", "a1", alertname="X", severity="info"), title="The wash has finished")
+    assert [s.title for s in app.sent] == [
+        "The wash has finished",
+        "Cleared: The wash has finished",
+    ]
+
+
+@pytest.mark.parametrize("answer", ["off", "failed: push"])
+def test_a_notification_that_reached_nobody_is_tried_again(app, answer):
+    app.answer = answer
+    assert hook(app, told("firing", "a1", alertname="A")).status_code == 503
+
+
+def test_which_one_is_never_the_exporters_own_address():
+    assert words.which({"instance": "10.1.2.3:8080", "pod": "shop-0"}) == "shop-0"
+    assert words.which({"instance": "10.1.2.3", "pod": "exporter-0"}) == "10.1.2.3"
+    assert words.which({"instance": "x", "friendly_name": "Hall"}) == "Hall"
+
+
+def test_only_web_links_are_shown(app, am):
+    one = am.fire("A", "warning", notes={"runbook_url": "javascript:alert(1)", "summary": "<b>x"})
+    page = app.web.get(f"/alerts/{one}").text
+    assert "javascript:" not in page and "&lt;b&gt;x" in page
+
+
+def test_metrics_carry_the_last_good_read(app):
+    app.now()
+    text = app.web.get("/metrics").text
+    line = next(x for x in text.splitlines() if x.startswith("klaxon_last_success_timestamp"))
+    assert abs(float(line.split()[1]) - dt.datetime.now().timestamp()) < 60
+    assert app.web.put(f"/api/v1/devices/{'a' * 64}", json={"environment": "sandbox"}).is_success
+    assert "fieldkit_phones_registered 1" in app.web.get("/metrics").text
+
+
+def frozen(got):
+    """The answer with every time moved, by the same amount, to one fixed day."""
+    day = dt.datetime(2026, 1, 2, 9, 0, tzinfo=dt.timezone.utc)
+
+    def moved(m):
+        at = day + (dt.datetime.fromisoformat(m[0]) - NOW)
+        return at.strftime("%Y-%m-%dT%H:%M:00Z")
+
+    return json.loads(re.sub(r"\d{4}-\d\d-\d\dT[\d:]{8}Z", moved, json.dumps(got)))
+
+
+def test_the_phones_fixtures_are_real_answers(app, am, request):
+    ids = example(am)
+    for hours, name, which in ((6, "HostDown", "press-01"), (30, "DiskSlow", "vault-01")):
+        over = (NOW - dt.timedelta(hours=hours - 1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        store.record(
+            app.db,
+            [
+                {
+                    "fingerprint": f"{hours:016x}",
+                    "startsAt": z(NOW - dt.timedelta(hours=hours)),
+                    "labels": {"alertname": name, "severity": "warning", "name": which},
+                    "annotations": {"summary": f"{which} needed a look."},
+                }
+            ],
+            over,
+        )
+        store.clear(app.db, f"{hours:016x}", over)
+    app.now()
+    for file, path in (
+        ("now", "now"),
+        ("history", "history"),
+        ("alert", f"alerts/{ids['backup']}"),
+        ("silenced", f"alerts/{ids['ours']}"),
+        ("elsewhere", f"alerts/{ids['silenced']}"),
+        ("cleared", f"alerts/{6:016x}"),
+    ):
+        got = frozen(app.web.get(f"/api/v1/{path}").json())
+        kept = FIXTURES / f"{file}.json"
+        if request.config.getoption("--write-fixtures"):
+            kept.write_text(json.dumps(got, indent=2) + "\n")
+        assert got == json.loads(kept.read_text()), f"{file}.json: rerun with --write-fixtures"
