@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import datetime as dt
 import logging
+import sqlite3
 import threading
+from collections.abc import Callable
+from functools import partial
 from typing import Any
 
 from fieldkit import api, net, notify, pages
@@ -33,8 +36,17 @@ def _read(db: DB, s: Settings) -> list[dict[str, Any]]:
     except Exception as e:  # any failure here is the same one to the reader
         log.warning("Alertmanager not read: %s", type(e).__name__)
         raise Unread() from e
-    store.record(db, [a for a in found if _shown(a)], alertmanager.now())
+    _keep(lambda: store.record(db, [a for a in found if _shown(a)], alertmanager.now()))
     return found
+
+
+def _keep(write: Callable[[], None]) -> None:
+    """A history that cannot be written (a full disk) must not hide what is firing or stop an
+    alert to the phone."""
+    try:
+        write()
+    except sqlite3.Error:
+        log.exception("history not written")
 
 
 def _shown(a: dict[str, Any]) -> bool:
@@ -140,7 +152,7 @@ def now(db: DB, s: Settings) -> dict[str, Any]:
             " sending alerts and this list may be incomplete."
         )
     return {
-        "read_at": store.last_read(db),
+        "read_at": alertmanager.now(),
         "notices": notices,
         "firing": [a for a in alerts if not a["quiet"]],
         "quiet": [a for a in alerts if a["quiet"]],
@@ -203,7 +215,7 @@ def tell(db: DB, s: Settings, group: dict[str, Any]) -> str:
     the alert that said it fired."""
     for a in group["alerts"]:
         if a["status"] == "resolved":
-            store.clear(db, a["fingerprint"], alertmanager.stamp(a["endsAt"]))
+            _keep(partial(store.clear, db, a["fingerprint"], alertmanager.stamp(a["endsAt"])))
     title, body, about, firing = words.notification(group)
     alone = f"alerts/{about[0]['fingerprint']}" if len(about) == 1 else ""
     worst = words.rank(about[0]["labels"])

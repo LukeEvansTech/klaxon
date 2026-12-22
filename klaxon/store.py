@@ -30,6 +30,7 @@ CREATE INDEX IF NOT EXISTS firings_started ON firings (started DESC);
 PER_PAGE = 50
 # An Alertmanager that restarts knows nothing until Prometheus next tells it, about a minute.
 GONE_AFTER = dt.timedelta(minutes=3)
+GAP = dt.timedelta(seconds=90)  # between two reads of one unbroken run; config keeps reads closer
 KEEP = dt.timedelta(days=365)
 
 
@@ -39,7 +40,9 @@ def record(db: DB, alerts: list[dict[str, Any]], now: str) -> None:
     at = dt.datetime.fromisoformat(now)
     gone = alertmanager.stamp(at - GONE_AFTER)
     since = str(db.get("reading_since", ""))
-    if not since or last_read(db) < gone:  # time nobody was reading says nothing about an alert
+    if not since or last_read(db) < alertmanager.stamp(
+        at - GAP
+    ):  # time nobody was reading says nothing about an alert
         since = now
         db.put("reading_since", since)
     with db.tx() as c:
@@ -76,13 +79,14 @@ def record(db: DB, alerts: list[dict[str, Any]], now: str) -> None:
 
 
 def clear(db: DB, fingerprint: str, ended: str) -> None:
-    """Alertmanager itself said this one has cleared, so there is no need to wait and see."""
+    """Alertmanager itself said this one has cleared, so there is no need to wait and see. An
+    earlier firing still open ends as any other that went missing."""
     db.run(
-        "UPDATE firings SET ended = max(started, ?)"
-        " WHERE fingerprint = ? AND ended IS NULL AND started <= ?",
+        "UPDATE firings SET ended = ?1 WHERE fingerprint = ?2 AND started ="
+        " (SELECT max(started) FROM firings"
+        " WHERE fingerprint = ?2 AND ended IS NULL AND started <= ?1)",
         ended,
         fingerprint,
-        ended,
     )
 
 

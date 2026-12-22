@@ -4,6 +4,7 @@ never called delivered, and a silence covers the one alert it was asked for."""
 import datetime as dt
 import json
 import re
+import sqlite3
 from pathlib import Path
 
 import pytest
@@ -108,6 +109,11 @@ def test_another_sites_page_cannot_silence_or_forge(app, am):
     assert not am.silences and not app.sent
 
 
+def reads(app, am, first, last):
+    for minute in range(first, last + 1):
+        read(app, am, minute)
+
+
 def read(app, am, minutes):
     store.record(
         app.db,
@@ -122,9 +128,9 @@ def test_an_alert_that_clears_moves_to_the_history(app, am):
     am.clear(one)
     now = app.web.get(f"/api/v1/alerts/{one}").json()
     assert (now["state_label"], now["ended_at"]) == ("Not reported just now", None)
-    read(app, am, 2)
+    reads(app, am, 1, 2)
     assert store.ended(app.db, "", 1)[1] == 0  # an Alertmanager that restarted looks the same
-    read(app, am, 4)
+    reads(app, am, 3, 4)
     got = app.web.get("/api/v1/history").json()["items"][0]
     assert (got["name"], got["state_label"], got["lasted"]) == ("Gone", "Cleared", "2 h")
     # its notification may be tapped long after
@@ -135,22 +141,22 @@ def test_an_alert_that_comes_back_with_the_same_start_never_cleared(app, am):
     am.fire("Back", "warning", hours=2)
     read(app, am, 0)
     held, am.held = am.held, []
-    for minute in (2, 4, 6):
-        read(app, am, minute)
+    reads(app, am, 1, 6)
     assert store.ended(app.db, "back", 1)[1] == 1
     am.held = held
     read(app, am, 7)
     assert store.ended(app.db, "", 1)[1] == 0
 
 
-def test_time_nobody_was_reading_ends_nothing(app, am):
+@pytest.mark.parametrize("back", [2, 60])
+def test_time_nobody_was_reading_ends_nothing(app, am, back):
     one = am.fire("Still", "critical", hours=2)
     read(app, am, 0)
     am.clear(one)
-    read(app, am, 60)  # the first read after an hour's outage, of an Alertmanager just restarted
+    read(app, am, back)  # the first read after the outage, of an Alertmanager just restarted
+    reads(app, am, back + 1, back + 2)
     assert store.ended(app.db, "", 1)[1] == 0
-    read(app, am, 62)
-    read(app, am, 64)
+    reads(app, am, back + 3, back + 4)
     assert store.ended(app.db, "", 1)[1] == 1
 
 
@@ -158,8 +164,7 @@ def test_a_start_that_moves_earlier_is_the_same_firing(app, am):
     am.fire("Two servers", "warning", hours=1)
     read(app, am, 0)
     am.held[-1]["startsAt"] = z(NOW - dt.timedelta(hours=1, minutes=5))
-    for minute in (2, 4, 6):
-        read(app, am, minute)
+    reads(app, am, 1, 6)
     assert app.db.one("SELECT COUNT(*) AS n FROM firings WHERE name = 'Two servers'")["n"] == 1
 
 
@@ -169,6 +174,17 @@ def test_alertmanagers_word_that_it_cleared_is_taken_at_once(app, am):
     am.clear(one)
     hook(app, told("resolved", one, alertname="Gone"))
     assert app.web.get(f"/api/v1/alerts/{one}").json()["state_label"] == "Cleared"
+
+
+def test_a_history_that_cannot_be_written_hides_nothing(app, am, monkeypatch):
+    def full(*_):
+        raise sqlite3.OperationalError("database or disk is full")
+
+    am.fire("Down", "critical")
+    monkeypatch.setattr(store, "record", full)
+    monkeypatch.setattr(store, "clear", full)
+    assert names(app.now()["firing"]) == ["Down"]
+    assert hook(app, told("resolved", "a1", alertname="Gone")).is_success
 
 
 def test_the_history_is_searched_by_what_it_says(app, am):

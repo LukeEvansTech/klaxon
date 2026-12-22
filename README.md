@@ -47,7 +47,7 @@ receivers:
 | Variable                                                            | Default                 | What it is                                                |
 | ------------------------------------------------------------------- | ----------------------- | --------------------------------------------------------- |
 | `KLAXON_ALERTMANAGER`                                               | `http://127.0.0.1:9093` | Alertmanager's address, with any path prefix              |
-| `KLAXON_EVERY`                                                      | `30`                    | Seconds between two reads for the history, 5 at least     |
+| `KLAXON_EVERY`                                                      | `30`                    | Seconds between two reads for the history, 5 to 60        |
 | `KLAXON_WATCHDOG`                                                   | `Watchdog`              | The alert that always fires                               |
 | `KLAXON_DATA`                                                       | `data`                  | The folder the database is kept in                        |
 | `KLAXON_PUBLIC_URL`                                                 |                         | The address people open                                   |

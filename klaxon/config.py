@@ -24,7 +24,7 @@ def load() -> Settings:
     return Settings(
         common=common,
         alertmanager=env_str("KLAXON_ALERTMANAGER", "http://127.0.0.1:9093").rstrip("/"),
-        every=max(5, env_int("KLAXON_EVERY", 30)),
+        every=min(60, max(5, env_int("KLAXON_EVERY", 30))),
         watchdog=env_str("KLAXON_WATCHDOG", "Watchdog"),
         hosts=guard.allowed_hosts(env_str("KLAXON_ALLOWED_HOSTS"), common.public_url),
     )
