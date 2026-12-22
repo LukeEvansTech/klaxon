@@ -278,6 +278,7 @@ def test_which_one_is_never_the_exporters_own_address():
     assert words.which({"instance": "10.1.2.3:8080", "pod": "shop-0"}) == "shop-0"
     assert words.which({"instance": "10.1.2.3", "pod": "exporter-0"}) == "10.1.2.3"
     assert words.which({"instance": "x", "friendly_name": "Hall"}) == "Hall"
+    assert words.which({"instance": "10.1.2.3:8080", "pod": "exporter-0", "node": "n1"}) == "n1"
 
 
 def test_only_web_links_are_shown(app, am):
