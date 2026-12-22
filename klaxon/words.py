@@ -13,7 +13,7 @@ SEVERITIES = {  # label: (word, tone), the worst first
 # The label that says which one of several alike this is, the most telling first.
 WHICH = (
     "friendly_name name appliance loop device host_name cronjob job_name deployment statefulset"
-    " daemonset persistentvolumeclaim target site"
+    " daemonset persistentvolumeclaim target site node"
 ).split()
 _POD_ADDRESS = re.compile(r"\d+\.\d+\.\d+\.\d+:\d+")  # the exporter's own, never the subject
 NAMED = 5  # how many of a group are named in one notification
