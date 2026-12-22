@@ -1,0 +1,22 @@
+{% import "fieldkit_page.html" as p %}
+{% macro rows(alerts) %}
+<div class="panel">
+  {% for a in alerts %}
+  <div class="item">
+    <div>
+      <b><a href="/alerts/{{ a.id }}">{{ a.name }}{% if a.which %}: {{ a.which }}{% endif %}</a></b>
+      {% if a.text %}<p>{{ a.text | truncate(240) }}</p>{% endif %}
+      <small class="row">
+        {% if a.ended_at %}
+        {{ p.badge(a.severity_label, a.severity_tone) }}
+        <span>Cleared {{ p.when(a.ended_at, relative=true) }} after {{ a.lasted }}</span>
+        {% else %}
+        {{ p.badge(a.state_label, a.tone) }}
+        <span>Started {{ p.when(a.started_at, relative=true) }}</span>
+        {% endif %}
+      </small>
+    </div>
+  </div>
+  {% endfor %}
+</div>
+{% endmacro %}

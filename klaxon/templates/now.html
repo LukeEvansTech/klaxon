@@ -1,0 +1,19 @@
+{% extends "fieldkit_base.html" %} {% import "fieldkit_page.html" as p %} {% import "_rows.html" as r with context %}
+{% block title %}Now{% endblock %}
+{% block main %}
+{% if failed %}
+{{ p.page_head("Now", level=1) }}
+{{ p.failed("Alertmanager", failed ~ (" It last answered " ~ (read_at | local) ~ "." if read_at else ""), "Try again", "/") }}
+{% else %}
+<div id="board" class="stack" data-runs-panel="board">
+  {{ p.page_head("Now", board.firing | length, "firing", plural="firing", level=1) }}
+  {% for text in board.notices %}{{ p.notices([("bad", text)]) }}{% endfor %}
+  {% if board.firing %}{{ r.rows(board.firing) }}
+  {% else %}{{ p.empty("Nothing needs you", "An alert shows here from the moment it fires until it clears.") }}{% endif %}
+  {% if board.quiet %}
+  {% call p.fold("Firing, but nobody is told", board.quiet | length) %}{{ r.rows(board.quiet) }}{% endcall %}
+  {% endif %}
+</div>
+{{ p.runs_refresh("/") }}
+{% endif %}
+{% endblock %}

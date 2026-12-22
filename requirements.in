@@ -1,0 +1,5 @@
+fastapi
+uvicorn
+jinja2
+python-multipart
+fieldkit[web,push] @ git+https://github.com/LukeEvansTech/fieldkit@v0.93.0

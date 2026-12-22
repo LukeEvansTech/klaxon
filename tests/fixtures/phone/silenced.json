@@ -1,0 +1,51 @@
+{
+  "id": "3786b5db58c93195",
+  "name": "UpdateWaiting",
+  "which": "switch-04",
+  "severity_label": "Warning",
+  "severity_tone": "warn",
+  "summary": "A firmware update is waiting.",
+  "text": "A firmware update is waiting.",
+  "labels": [
+    {
+      "name": "alertname",
+      "value": "UpdateWaiting"
+    },
+    {
+      "name": "device",
+      "value": "switch-04"
+    },
+    {
+      "name": "severity",
+      "value": "warning"
+    }
+  ],
+  "runbook_url": null,
+  "source_url": "https://prometheus.example/graph?g0.expr=up",
+  "state_label": "Silenced",
+  "tone": "plain",
+  "quiet": true,
+  "started_at": "2026-01-01T13:00:00Z",
+  "ended_at": null,
+  "lasted": null,
+  "silence": {
+    "by": "Klaxon",
+    "comment": "Silenced for 1 day from Klaxon",
+    "ends_at": "2026-01-03T07:00:00Z",
+    "ours": true
+  },
+  "silence_for": [
+    {
+      "hours": 4,
+      "label": "4 hours"
+    },
+    {
+      "hours": 24,
+      "label": "1 day"
+    },
+    {
+      "hours": 168,
+      "label": "1 week"
+    }
+  ]
+}

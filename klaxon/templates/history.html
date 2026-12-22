@@ -1,0 +1,17 @@
+{% extends "fieldkit_base.html" %} {% import "fieldkit_page.html" as p %} {% import "_rows.html" as r with context %}
+{% block title %}History{% endblock %}
+{% block main %}
+<div class="page-head">
+  <h1>History</h1>
+  <form class="filters" method="get" action="/history" data-live="results">
+    {{ p.text("q", "Search", q, type="search", label_hidden=true, placeholder="Search what fired") }}
+    <noscript>{{ p.button("Search") }}</noscript>
+  </form>
+</div>
+<div id="results" class="stack">
+  {% if alerts %}{{ r.rows(alerts) }}
+  {% elif q %}{{ p.empty("Nothing matches", "Try another word.", "Show everything", "/history") }}
+  {% else %}{{ p.empty("Nothing has cleared yet", "An alert moves here once it stops firing.") }}{% endif %}
+  {{ p.pager(pg, "/history", {"q": q}, "alerts") }}
+</div>
+{% endblock %}

@@ -1,0 +1,74 @@
+{
+  "items": [
+    {
+      "id": "0000000000000006",
+      "name": "HostDown",
+      "which": "press-01",
+      "severity_label": "Warning",
+      "severity_tone": "warn",
+      "summary": "press-01 needed a look.",
+      "text": "press-01 needed a look.",
+      "labels": [
+        {
+          "name": "alertname",
+          "value": "HostDown"
+        },
+        {
+          "name": "name",
+          "value": "press-01"
+        },
+        {
+          "name": "severity",
+          "value": "warning"
+        }
+      ],
+      "runbook_url": null,
+      "source_url": null,
+      "state_label": "Cleared",
+      "tone": "ok",
+      "quiet": false,
+      "started_at": "2026-01-02T03:00:00Z",
+      "ended_at": "2026-01-02T04:00:00Z",
+      "lasted": "1 h",
+      "silence": null,
+      "silence_for": []
+    },
+    {
+      "id": "000000000000001e",
+      "name": "DiskSlow",
+      "which": "vault-01",
+      "severity_label": "Warning",
+      "severity_tone": "warn",
+      "summary": "vault-01 needed a look.",
+      "text": "vault-01 needed a look.",
+      "labels": [
+        {
+          "name": "alertname",
+          "value": "DiskSlow"
+        },
+        {
+          "name": "name",
+          "value": "vault-01"
+        },
+        {
+          "name": "severity",
+          "value": "warning"
+        }
+      ],
+      "runbook_url": null,
+      "source_url": null,
+      "state_label": "Cleared",
+      "tone": "ok",
+      "quiet": false,
+      "started_at": "2026-01-01T03:00:00Z",
+      "ended_at": "2026-01-01T04:00:00Z",
+      "lasted": "1 h",
+      "silence": null,
+      "silence_for": []
+    }
+  ],
+  "page": 1,
+  "pages": 1,
+  "per_page": 50,
+  "total": 2
+}

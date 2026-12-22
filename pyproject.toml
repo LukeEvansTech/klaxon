@@ -1,0 +1,10 @@
+[project]
+name = "klaxon"
+version = "0.1.0"
+description = "What Alertmanager says is firing now, on a page and an iPhone."
+requires-python = ">=3.12"
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+filterwarnings = ["ignore::DeprecationWarning"]

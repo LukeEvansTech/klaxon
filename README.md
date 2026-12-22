@@ -7,3 +7,65 @@ service.
 
 A push message says what was wrong when it was sent. Klaxon shows what still is.
 
+## How it works
+
+- **Now** is read from Alertmanager each time it is opened, worst first. Silenced and inhibited
+  alerts, and those routed to a receiver named `null`, are kept apart and say why.
+- If Alertmanager does not answer, Klaxon says so. It never shows that as nothing firing. It also
+  says when the always-firing `Watchdog` alert is missing.
+- **Silence** covers that one alert, by all its labels, for 4 hours, 1 day or 1 week. A silence
+  made anywhere else can be seen here but not ended.
+- **History** comes from a read every 30 seconds. An alert is kept for a year after it clears.
+- **Notifications** are Alertmanager's own: its routes still decide what is sent, how it is grouped
+  and how often it repeats. A critical alert is time-sensitive, one that clears makes no sound and
+  replaces the alert that said it fired.
+- A notification that reached no phone is answered 503, so Alertmanager tries again and counts the
+  failure in its own metrics.
+
+## Run it
+
+```sh
+pip install -r requirements.txt
+python scripts/demo.py 8099   # an invented Alertmanager, on http://127.0.0.1:8099
+python -m klaxon              # the real thing, on port 8080
+python -m klaxon push-test    # one test alert to every registered phone
+```
+
+Point an Alertmanager receiver at it:
+
+```yaml
+receivers:
+  - name: phone
+    webhook_configs:
+      - url: http://klaxon:8080/hooks/alertmanager
+        send_resolved: true
+```
+
+## Settings
+
+| Variable                                                              | Default                 | What it is                                                |
+| --------------------------------------------------------------------- | ----------------------- | --------------------------------------------------------- |
+| `KLAXON_ALERTMANAGER`                                                 | `http://127.0.0.1:9093` | Alertmanager's address, with any path prefix              |
+| `KLAXON_EVERY`                                                        | `30`                    | Seconds between two reads for the history, 5 at least     |
+| `KLAXON_WATCHDOG`                                                     | `Watchdog`              | The alert that always fires                               |
+| `KLAXON_DATA`                                                         | `data`                  | The folder the database is kept in                        |
+| `KLAXON_PUBLIC_URL`                                                   |                         | The address people open                                   |
+| `KLAXON_ALLOWED_HOSTS`                                                |                         | More hostnames to answer to, such as the webhook's        |
+| `KLAXON_TZ`                                                           | `Europe/London`         | The time zone of the times shown                          |
+| `KLAXON_SIGN_OUT_URL`                                                 |                         | Adds a Sign out link                                      |
+| `APNS_KEY_ID`, `APNS_TEAM_ID`, `APNS_PRIVATE_KEY_B64`, `APNS_TOPIC`   |                         | Apple's push key and the app's bundle ID; all four or off |
+
+Klaxon has no sign-in of its own, and anyone who can reach it can silence an alert. Put it behind a
+sign-in, and let only Alertmanager reach the webhook without one.
+
+## The phone's routes
+
+| Route                                 | What it does                                                 |
+| ------------------------------------- | ------------------------------------------------------------ |
+| `GET /api/v1/now`                     | `firing`, `quiet`, `notices` and `read_at`                   |
+| `GET /api/v1/history`                 | What has cleared, 50 to a page. Takes `q` and `page`         |
+| `GET /api/v1/alerts/{id}`             | One alert as it stands, or as it was the last time it fired  |
+| `POST /api/v1/alerts/{id}/silence`    | `{"hours": 4}`, 24 or 168. Answers with the alert            |
+| `DELETE /api/v1/alerts/{id}/silence`  | Ends a silence made here. Answers with the alert             |
+
+`tests/fixtures/phone` holds real answers, and a test holds the routes to them.

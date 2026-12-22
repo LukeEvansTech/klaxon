@@ -1,0 +1,30 @@
+# klaxon agent guide
+
+What Alertmanager says is firing, for one person. `README.md` covers what it does and its settings;
+this file holds what the code does not say.
+
+- `klaxon/alertmanager.py` talks to Alertmanager, `words.py` names things (pure functions),
+  `store.py` keeps the history, `board.py` puts them together and `web.py` serves the pages, the
+  phone's routes and the webhook. The look, the guard, the push and the metrics come from
+  `fieldkit`; change them there, not here.
+- It differs from the other fieldkit apps: it has no runs. What stands in for them is the last good
+  read, `klaxon_last_success_timestamp_seconds`.
+- Deployed on the talos-cluster (`kubernetes/apps/custom/klaxon`). The cluster runs the image of a
+  `v*` tag: a merge to `main` deploys nothing until a tag is pushed and the pin is bumped.
+- Before pushing: `python -m pytest -q`, then black, isort, flake8, pylint, ruff and mypy with the
+  configs in `.github/linters/`. `python -m pytest --write-fixtures` rewrites the phone's fixtures;
+  copy them to `klaxon-ios` when they change.
+
+## Review rules
+
+- **A failed read is never an all-clear.** `/` and `/api/v1/now` answer 502, and no alert is ended
+  in the history because of one.
+- **An alert that is missing has not cleared yet.** An Alertmanager that restarted knows nothing
+  for about a minute, so an alert ends after three minutes, at the time it was last seen.
+- **A notification no phone took is a 5xx.** Alertmanager then tries again, and its failure metric
+  is what tells a person that push is broken. Never answer 200 for `off` or `failed`.
+- **Alertmanager decides what is sent.** No routing, grouping or repeating is copied here.
+- **A silence made elsewhere is never ended here.** It may cover more than this alert.
+- **An alert's words and links are another program's**: escaped, and only `http(s)` links are kept.
+- **Nothing private in the repository.** No real hostnames, alerts or tokens; tests and the demo
+  use the invented ones in `tests/estate.py`.

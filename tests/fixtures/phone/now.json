@@ -1,0 +1,386 @@
+{
+  "read_at": "2026-01-02T09:00:00Z",
+  "notices": [],
+  "firing": [
+    {
+      "id": "b26dfe91892b9b0b",
+      "name": "BackupTargetFull",
+      "which": "vault-02.example",
+      "severity_label": "Critical",
+      "severity_tone": "bad",
+      "summary": "The backup target is nearly full.",
+      "text": "94% of vault-02 is used and it fills at 3% a day, so backups stop in about two days.",
+      "labels": [
+        {
+          "name": "alertname",
+          "value": "BackupTargetFull"
+        },
+        {
+          "name": "instance",
+          "value": "vault-02.example"
+        },
+        {
+          "name": "job",
+          "value": "node"
+        },
+        {
+          "name": "severity",
+          "value": "critical"
+        }
+      ],
+      "runbook_url": "https://runbooks.example/backup",
+      "source_url": "https://prometheus.example/graph?g0.expr=up",
+      "state_label": "Critical",
+      "tone": "bad",
+      "quiet": false,
+      "started_at": "2026-01-02T08:24:00Z",
+      "ended_at": null,
+      "lasted": null,
+      "silence": null,
+      "silence_for": [
+        {
+          "hours": 4,
+          "label": "4 hours"
+        },
+        {
+          "hours": 24,
+          "label": "1 day"
+        },
+        {
+          "hours": 168,
+          "label": "1 week"
+        }
+      ]
+    },
+    {
+      "id": "b28eb0f9a2dead71",
+      "name": "TunnelDown",
+      "which": "branch-office",
+      "severity_label": "Critical",
+      "severity_tone": "bad",
+      "summary": "The tunnel to the branch office is down.",
+      "text": "The tunnel to the branch office is down.",
+      "labels": [
+        {
+          "name": "alertname",
+          "value": "TunnelDown"
+        },
+        {
+          "name": "name",
+          "value": "branch-office"
+        },
+        {
+          "name": "severity",
+          "value": "critical"
+        }
+      ],
+      "runbook_url": null,
+      "source_url": "https://prometheus.example/graph?g0.expr=up",
+      "state_label": "Critical",
+      "tone": "bad",
+      "quiet": false,
+      "started_at": "2026-01-02T06:00:00Z",
+      "ended_at": null,
+      "lasted": null,
+      "silence": null,
+      "silence_for": [
+        {
+          "hours": 4,
+          "label": "4 hours"
+        },
+        {
+          "hours": 24,
+          "label": "1 day"
+        },
+        {
+          "hours": 168,
+          "label": "1 week"
+        }
+      ]
+    },
+    {
+      "id": "1cb0f1b698510b4d",
+      "name": "DeviceOffline",
+      "which": "Hallway lamp",
+      "severity_label": "Warning",
+      "severity_tone": "warn",
+      "summary": "The device has not answered for 15 minutes.",
+      "text": "The device has not answered for 15 minutes.",
+      "labels": [
+        {
+          "name": "alertname",
+          "value": "DeviceOffline"
+        },
+        {
+          "name": "friendly_name",
+          "value": "Hallway lamp"
+        },
+        {
+          "name": "severity",
+          "value": "warning"
+        }
+      ],
+      "runbook_url": null,
+      "source_url": "https://prometheus.example/graph?g0.expr=up",
+      "state_label": "Warning",
+      "tone": "warn",
+      "quiet": false,
+      "started_at": "2026-01-02T04:00:00Z",
+      "ended_at": null,
+      "lasted": null,
+      "silence": null,
+      "silence_for": [
+        {
+          "hours": 4,
+          "label": "4 hours"
+        },
+        {
+          "hours": 24,
+          "label": "1 day"
+        },
+        {
+          "hours": 168,
+          "label": "1 week"
+        }
+      ]
+    },
+    {
+      "id": "83f587a6d4a54076",
+      "name": "DeviceOffline",
+      "which": "Garage heater",
+      "severity_label": "Warning",
+      "severity_tone": "warn",
+      "summary": "The device has not answered for 15 minutes.",
+      "text": "The device has not answered for 15 minutes.",
+      "labels": [
+        {
+          "name": "alertname",
+          "value": "DeviceOffline"
+        },
+        {
+          "name": "friendly_name",
+          "value": "Garage heater"
+        },
+        {
+          "name": "severity",
+          "value": "warning"
+        }
+      ],
+      "runbook_url": null,
+      "source_url": "https://prometheus.example/graph?g0.expr=up",
+      "state_label": "Warning",
+      "tone": "warn",
+      "quiet": false,
+      "started_at": "2026-01-01T04:00:00Z",
+      "ended_at": null,
+      "lasted": null,
+      "silence": null,
+      "silence_for": [
+        {
+          "hours": 4,
+          "label": "4 hours"
+        },
+        {
+          "hours": 24,
+          "label": "1 day"
+        },
+        {
+          "hours": 168,
+          "label": "1 week"
+        }
+      ]
+    },
+    {
+      "id": "24a5d1fb67c5585e",
+      "name": "CertificateExpiring",
+      "which": "shop.example",
+      "severity_label": "Warning",
+      "severity_tone": "warn",
+      "summary": "The certificate runs out in 9 days.",
+      "text": "The certificate runs out in 9 days.",
+      "labels": [
+        {
+          "name": "alertname",
+          "value": "CertificateExpiring"
+        },
+        {
+          "name": "severity",
+          "value": "warning"
+        },
+        {
+          "name": "target",
+          "value": "shop.example"
+        }
+      ],
+      "runbook_url": null,
+      "source_url": "https://prometheus.example/graph?g0.expr=up",
+      "state_label": "Warning",
+      "tone": "warn",
+      "quiet": false,
+      "started_at": "2025-12-31T05:00:00Z",
+      "ended_at": null,
+      "lasted": null,
+      "silence": null,
+      "silence_for": [
+        {
+          "hours": 4,
+          "label": "4 hours"
+        },
+        {
+          "hours": 24,
+          "label": "1 day"
+        },
+        {
+          "hours": 168,
+          "label": "1 week"
+        }
+      ]
+    }
+  ],
+  "quiet": [
+    {
+      "id": "3786b5db58c93195",
+      "name": "UpdateWaiting",
+      "which": "switch-04",
+      "severity_label": "Warning",
+      "severity_tone": "warn",
+      "summary": "A firmware update is waiting.",
+      "text": "A firmware update is waiting.",
+      "labels": [
+        {
+          "name": "alertname",
+          "value": "UpdateWaiting"
+        },
+        {
+          "name": "device",
+          "value": "switch-04"
+        },
+        {
+          "name": "severity",
+          "value": "warning"
+        }
+      ],
+      "runbook_url": null,
+      "source_url": "https://prometheus.example/graph?g0.expr=up",
+      "state_label": "Silenced",
+      "tone": "plain",
+      "quiet": true,
+      "started_at": "2026-01-01T13:00:00Z",
+      "ended_at": null,
+      "lasted": null,
+      "silence": {
+        "by": "Klaxon",
+        "comment": "Silenced for 1 day from Klaxon",
+        "ends_at": "2026-01-03T07:00:00Z",
+        "ours": true
+      },
+      "silence_for": [
+        {
+          "hours": 4,
+          "label": "4 hours"
+        },
+        {
+          "hours": 24,
+          "label": "1 day"
+        },
+        {
+          "hours": 168,
+          "label": "1 week"
+        }
+      ]
+    },
+    {
+      "id": "da677d6339675ff3",
+      "name": "BatteryLow",
+      "which": "Attic sensor",
+      "severity_label": "Warning",
+      "severity_tone": "warn",
+      "summary": "The battery is at 9%.",
+      "text": "The battery is at 9%.",
+      "labels": [
+        {
+          "name": "alertname",
+          "value": "BatteryLow"
+        },
+        {
+          "name": "friendly_name",
+          "value": "Attic sensor"
+        },
+        {
+          "name": "severity",
+          "value": "warning"
+        }
+      ],
+      "runbook_url": null,
+      "source_url": "https://prometheus.example/graph?g0.expr=up",
+      "state_label": "Silenced",
+      "tone": "plain",
+      "quiet": true,
+      "started_at": "2025-12-30T01:00:00Z",
+      "ended_at": null,
+      "lasted": null,
+      "silence": {
+        "by": "Sam",
+        "comment": "New battery arrives on Friday",
+        "ends_at": "2026-01-05T07:00:00Z",
+        "ours": false
+      },
+      "silence_for": [
+        {
+          "hours": 4,
+          "label": "4 hours"
+        },
+        {
+          "hours": 24,
+          "label": "1 day"
+        },
+        {
+          "hours": 168,
+          "label": "1 week"
+        }
+      ]
+    },
+    {
+      "id": "5f9a9fbc1172ed64",
+      "name": "RegistryLimitNear",
+      "which": "",
+      "severity_label": "Info",
+      "severity_tone": "plain",
+      "summary": "Two thirds of today's image pulls are used.",
+      "text": "Two thirds of today's image pulls are used.",
+      "labels": [
+        {
+          "name": "alertname",
+          "value": "RegistryLimitNear"
+        },
+        {
+          "name": "severity",
+          "value": "info"
+        }
+      ],
+      "runbook_url": null,
+      "source_url": "https://prometheus.example/graph?g0.expr=up",
+      "state_label": "Info, not sent",
+      "tone": "plain",
+      "quiet": true,
+      "started_at": "2026-01-02T08:00:00Z",
+      "ended_at": null,
+      "lasted": null,
+      "silence": null,
+      "silence_for": [
+        {
+          "hours": 4,
+          "label": "4 hours"
+        },
+        {
+          "hours": 24,
+          "label": "1 day"
+        },
+        {
+          "hours": 168,
+          "label": "1 week"
+        }
+      ]
+    }
+  ]
+}

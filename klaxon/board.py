@@ -1,0 +1,237 @@
+"""What is wrong now, from one live read, in the words the page and the phone both show."""
+
+from __future__ import annotations
+
+import datetime as dt
+import logging
+import threading
+from typing import Any
+
+from fieldkit import api, net, notify, pages
+from fieldkit.db import DB
+from fieldkit.db import fingerprint as digest
+
+from . import alertmanager, store, words
+from .config import Settings
+
+log = logging.getLogger(__name__)
+HOURS = {4: "4 hours", 24: "1 day", 168: "1 week"}  # how long a silence made here may last
+UNREAD = "Alertmanager did not answer, so what is firing now is not known."
+
+
+class Unread(api.Problem):
+    """Alertmanager could not be read: never shown as nothing firing."""
+
+    def __init__(self) -> None:
+        super().__init__(502, UNREAD)
+
+
+def _read(db: DB, s: Settings) -> list[dict[str, Any]]:
+    """Everything Alertmanager holds; the alerts a person should see are kept in the history."""
+    try:
+        found = alertmanager.alerts(s.alertmanager)
+    except Exception as e:  # any failure here is the same one to the reader
+        log.warning("Alertmanager not read: %s", type(e).__name__)
+        raise Unread() from e
+    store.record(db, [a for a in found if _shown(a)], alertmanager.now())
+    return found
+
+
+def _shown(a: dict[str, Any]) -> bool:
+    # "none" is Prometheus's own machinery: Watchdog and InfoInhibitor
+    return bool(a["labels"].get("severity") != "none")
+
+
+def live(a: dict[str, Any]) -> dict[str, Any]:
+    """A firing alert as it is shown. ``quiet`` is one nobody is being told about."""
+    status = a["status"]
+    word, tone = words.severity(a["labels"])
+    silence = _silence(a)
+    quiet = True
+    if silence:
+        word, tone = "Silenced", "plain"
+    elif status["inhibitedBy"]:
+        word, tone = "Covered by another alert", "plain"
+    elif a["receivers"] and all(r["name"].split("/")[-1] == "null" for r in a["receivers"]):
+        word, tone = f"{word}, not sent", "plain"  # routed to the receiver that does nothing
+    else:
+        quiet = False
+    return {
+        **_common(a["fingerprint"], a["labels"], a["annotations"], a.get("generatorURL", "")),
+        "state_label": word,
+        "tone": tone,
+        "quiet": quiet,
+        "started_at": alertmanager.stamp(a["startsAt"]),
+        "ended_at": None,
+        "lasted": None,
+        "silence": silence,
+        "silence_for": [{"hours": h, "label": text} for h, text in HOURS.items()],
+    }
+
+
+def past(row: dict[str, Any]) -> dict[str, Any]:
+    """An alert that has cleared, from the history."""
+    end = row["ended"] or row["seen"]
+    took = dt.datetime.fromisoformat(end) - dt.datetime.fromisoformat(row["started"])
+    return {
+        **_common(row["fingerprint"], row["labels"], row["annotations"], row["source"]),
+        "state_label": "Cleared",
+        "tone": "ok",
+        "quiet": False,
+        "started_at": row["started"],
+        "ended_at": end,
+        "lasted": pages.duration(max(0.0, took.total_seconds())),
+        "silence": None,
+        "silence_for": [],
+    }
+
+
+def _common(
+    fingerprint: str, labels: dict[str, str], annotations: dict[str, str], source: str
+) -> dict[str, Any]:
+    word, tone = words.severity(labels)
+    return {
+        "id": fingerprint,
+        "name": labels.get("alertname", "Alert"),
+        "which": words.which(labels),
+        "severity_label": word,
+        "severity_tone": tone,
+        "summary": annotations.get("summary", "").strip(),
+        "text": words.said(annotations),
+        "labels": [{"name": k, "value": v} for k, v in sorted(labels.items())],
+        "runbook_url": _web(annotations.get("runbook_url", "")),
+        "source_url": _web(source),
+    }
+
+
+def _web(link: str) -> str | None:
+    return link if link.startswith(("https://", "http://")) else None
+
+
+def _silence(a: dict[str, Any]) -> dict[str, Any] | None:
+    """The silence that lasts longest, or none. ``ours`` is one that can be ended here."""
+    if not a["status"]["silencedBy"]:
+        return None
+    if not a["silences"]:  # it ended between the two reads
+        return {"by": "", "comment": "", "ends_at": None, "ours": False}
+    last = max(a["silences"], key=lambda s: alertmanager.stamp(s["endsAt"]))
+    return {
+        "by": last["createdBy"],
+        "comment": last["comment"],
+        "ends_at": alertmanager.stamp(last["endsAt"]),
+        "ours": all(s["createdBy"] == alertmanager.BY for s in a["silences"]),
+    }
+
+
+def now(db: DB, s: Settings) -> dict[str, Any]:
+    """The whole board: what is firing, worst first and the newest of each first, then what fires
+    but is told to nobody."""
+    found = _read(db, s)
+    shown = sorted((a for a in found if _shown(a)), key=lambda a: a["startsAt"], reverse=True)
+    shown.sort(key=lambda a: words.rank(a["labels"]))
+    alerts = [live(a) for a in shown]
+    notices = []
+    if s.watchdog and all(a["labels"].get("alertname") != s.watchdog for a in found):
+        notices.append(
+            f"The always-on {s.watchdog} alert is missing, so Prometheus may have stopped"
+            " sending alerts and this list may be incomplete."
+        )
+    return {
+        "read_at": store.last_read(db),
+        "notices": notices,
+        "firing": [a for a in alerts if not a["quiet"]],
+        "quiet": [a for a in alerts if a["quiet"]],
+    }
+
+
+def one(db: DB, s: Settings, fingerprint: str) -> dict[str, Any]:
+    """One alert: as it stands, or how it was the last time it fired."""
+    for a in _read(db, s):
+        if a["fingerprint"] == fingerprint:
+            return live(a)
+    row = store.latest(db, fingerprint)
+    if row is None:
+        raise api.Problem(404, "This alert is not firing and is not in the history")
+    return past(row)
+
+
+def silence(db: DB, s: Settings, fingerprint: str, hours: int) -> dict[str, Any]:
+    if hours not in HOURS:
+        raise api.Problem(422, "Silence an alert for 4 hours, 1 day or 1 week")
+    a = _firing(db, s, fingerprint)
+    if a["status"]["silencedBy"]:
+        raise api.Problem(409, "This alert is already silenced")
+    _write(
+        lambda: alertmanager.silence(
+            s.alertmanager, a["labels"], hours, f"Silenced for {HOURS[hours]} from Klaxon"
+        )
+    )
+    return one(db, s, fingerprint)
+
+
+def end_silence(db: DB, s: Settings, fingerprint: str) -> dict[str, Any]:
+    """End every silence on the alert, when all were made here. One made elsewhere may cover
+    other alerts or be managed by something that would make it again."""
+    a = _firing(db, s, fingerprint)
+    if not a["silences"]:
+        raise api.Problem(409, "This alert is not silenced")
+    if any(held["createdBy"] != alertmanager.BY for held in a["silences"]):
+        raise api.Problem(409, "This silence was not made in Klaxon. End it in Alertmanager")
+    for held in a["silences"]:
+        _write(lambda held=held: alertmanager.end_silence(s.alertmanager, held["id"]))
+    return one(db, s, fingerprint)
+
+
+def _firing(db: DB, s: Settings, fingerprint: str) -> dict[str, Any]:
+    for a in _read(db, s):
+        if a["fingerprint"] == fingerprint:
+            return a
+    raise api.Problem(409, "This alert has already cleared")
+
+
+def _write(call: Any) -> None:
+    try:
+        call()
+    except net.RequestError as e:
+        log.warning("Silence not changed: %s", type(e).__name__)
+        raise api.Problem(502, "Alertmanager did not take the change. Try again") from e
+
+
+def tell(db: DB, s: Settings, group: dict[str, Any]) -> str:
+    """One webhook call from Alertmanager as one alert on the phone. A group that clears replaces
+    the alert that said it fired."""
+    title, body, about, firing = words.notification(group)
+    alone = f"alerts/{about[0]['fingerprint']}" if len(about) == 1 else ""
+    worst = min(words.rank(a["labels"]) for a in about)
+    priority = notify.QUIET if not firing else notify.HIGH if worst == 0 else notify.NORMAL
+    return notify.send(
+        s.common.apprise_urls,
+        title,
+        body,
+        s.common.link(f"/{alone}"),
+        "Open alert" if alone else "Open Klaxon",
+        priority,
+        db=db,
+        common=s.common,
+        open=alone or "now",
+        # hashed: Apple takes 64 characters, and two groups' keys can start with the same 64
+        collapse=digest(group["groupKey"], short=True),
+    )
+
+
+def start(db: DB, s: Settings) -> threading.Event:
+    """Read for the history for as long as the process lives. Set the event to stop."""
+    stop = threading.Event()
+
+    def loop() -> None:
+        while not stop.is_set():
+            try:
+                _read(db, s)
+            except Unread:
+                pass  # logged where it happened
+            except Exception:  # a full disk, say: the next read tries again
+                log.exception("read not kept")
+            stop.wait(s.every)
+
+    threading.Thread(target=loop, name="read", daemon=True).start()
+    return stop

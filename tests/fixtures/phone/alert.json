@@ -1,0 +1,50 @@
+{
+  "id": "b26dfe91892b9b0b",
+  "name": "BackupTargetFull",
+  "which": "vault-02.example",
+  "severity_label": "Critical",
+  "severity_tone": "bad",
+  "summary": "The backup target is nearly full.",
+  "text": "94% of vault-02 is used and it fills at 3% a day, so backups stop in about two days.",
+  "labels": [
+    {
+      "name": "alertname",
+      "value": "BackupTargetFull"
+    },
+    {
+      "name": "instance",
+      "value": "vault-02.example"
+    },
+    {
+      "name": "job",
+      "value": "node"
+    },
+    {
+      "name": "severity",
+      "value": "critical"
+    }
+  ],
+  "runbook_url": "https://runbooks.example/backup",
+  "source_url": "https://prometheus.example/graph?g0.expr=up",
+  "state_label": "Critical",
+  "tone": "bad",
+  "quiet": false,
+  "started_at": "2026-01-02T08:24:00Z",
+  "ended_at": null,
+  "lasted": null,
+  "silence": null,
+  "silence_for": [
+    {
+      "hours": 4,
+      "label": "4 hours"
+    },
+    {
+      "hours": 24,
+      "label": "1 day"
+    },
+    {
+      "hours": 168,
+      "label": "1 week"
+    }
+  ]
+}

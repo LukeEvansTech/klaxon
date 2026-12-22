@@ -1,0 +1,137 @@
+"""Pages, the phone's routes and Alertmanager's webhook. Sign-in is the gateway's job."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+from fastapi import Body, Depends, FastAPI, Form
+from fastapi import Path as InPath
+from fastapi import Request
+from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.templating import Jinja2Templates
+from fieldkit import api, design, guard, metrics, pages
+from fieldkit.db import DB
+
+from . import board, store
+from .config import Settings
+
+HERE = Path(__file__).parent
+TABS = [
+    ("now", "Now", "/"),
+    ("history", "History", "/history"),
+    ("notifications", "Notifications", "/notifications"),
+]
+Fingerprint = InPath(pattern=r"^[0-9a-f]{1,32}$")
+
+
+def create_app(s: Settings, db: DB, start_reading: bool = False) -> FastAPI:
+    app = FastAPI(title="klaxon", docs_url=None, redoc_url=None, openapi_url=None)
+    tpl = Jinja2Templates(directory=HERE / "templates")
+    c = s.common
+    design.mount(app)
+    pages.register(tpl.env, "klaxon", TABS, tz=c.timezone)
+    guard.warn_if_open(s.hosts, setting="KLAXON_ALLOWED_HOSTS")
+    app.add_middleware(guard.HostGuard, hosts=s.hosts)
+    ours = [Depends(guard.same_origin)]
+
+    def show(request: Request, page: str, nav: str, status: int = 200, **more: Any) -> HTMLResponse:
+        shared = {"nav": nav, "version": c.version, "sign_out_url": c.sign_out_url}
+        return tpl.TemplateResponse(request, page, {**shared, **more}, status_code=status)
+
+    @app.get("/", response_class=HTMLResponse)
+    def now(request: Request):
+        try:
+            return show(request, "now.html", "now", board=board.now(db, s))
+        except board.Unread as e:
+            return show(
+                request, "now.html", "now", e.status, failed=e.error, read_at=store.last_read(db)
+            )
+
+    @app.get("/history", response_class=HTMLResponse)
+    def history(request: Request, q: str = ""):
+        q = q.strip()
+        asked = pages.page_number(request)
+        rows, total = store.ended(db, q, asked)
+        pg = pages.pager(asked, store.PER_PAGE, total)
+        return show(
+            request, "history.html", "history", alerts=[board.past(r) for r in rows], pg=pg, q=q
+        )
+
+    @app.get("/alerts/{number}", response_class=HTMLResponse)
+    def alert(request: Request, number: str = Fingerprint):
+        try:
+            return show(request, "alert.html", "now", a=board.one(db, s, number))
+        except board.Unread as e:
+            return show(request, "alert.html", "now", e.status, failed=e.error)
+
+    def change(request: Request, number: str, call: Any) -> Any:
+        """Do it and go back to the alert, or say on its page why it was refused."""
+        try:
+            call()
+        except api.Problem as e:
+            try:
+                a = board.one(db, s, number)
+            except api.Problem:
+                return show(request, "alert.html", "now", e.status, failed=e.error)
+            return show(request, "alert.html", "now", e.status, a=a, notices=[("bad", e.error)])
+        return RedirectResponse(f"/alerts/{number}", 303)
+
+    @app.post("/alerts/{number}/silence", dependencies=ours)
+    def page_silence(request: Request, number: str = Fingerprint, hours: int = Form()):
+        return change(request, number, lambda: board.silence(db, s, number, hours))
+
+    @app.post("/alerts/{number}/silence/end", dependencies=ours)
+    def page_end(request: Request, number: str = Fingerprint):
+        return change(request, number, lambda: board.end_silence(db, s, number))
+
+    @app.get("/api/v1/now")
+    def api_now() -> dict[str, Any]:
+        return board.now(db, s)
+
+    @app.get("/api/v1/history")
+    def api_history(request: Request, q: str = "") -> dict[str, Any]:
+        page = api.page_number(request)
+        rows, total = store.ended(db, q.strip(), page)
+        return api.paged([board.past(r) for r in rows], page, total, store.PER_PAGE)
+
+    @app.get("/api/v1/alerts/{number}")
+    def api_alert(number: str = Fingerprint) -> dict[str, Any]:
+        return board.one(db, s, number)
+
+    @app.post("/api/v1/alerts/{number}/silence", dependencies=ours)
+    def api_silence(number: str = Fingerprint, hours: int = Body(embed=True)) -> dict[str, Any]:
+        return board.silence(db, s, number, hours)
+
+    @app.delete("/api/v1/alerts/{number}/silence", dependencies=ours)
+    def api_end(number: str = Fingerprint) -> dict[str, Any]:
+        return board.end_silence(db, s, number)
+
+    @app.post("/hooks/alertmanager", dependencies=ours)
+    def hook(group: dict[str, Any] = Body()) -> dict[str, str]:
+        """Alertmanager tries again on a 5xx and counts the failure in its own metrics, so a
+        notification that reached no phone is never answered as delivered."""
+        answer = board.tell(db, s, group)
+        if answer != "sent":
+            raise api.Problem(503, "No phone took it" if answer == "off" else answer)
+        return {"result": answer}
+
+    pages.errors(app, tpl, version=c.version)
+    pages.notifications_page(app, tpl, db=db)
+    api.mount(app, name="klaxon", version=c.version, db=db, ledger=False)
+
+    def read_at() -> float:
+        at = pages.moment(store.last_read(db))
+        return at.timestamp() if at else 0.0
+
+    metrics.mount(
+        app,
+        "klaxon",
+        c.version,
+        read_at,
+        what="When Alertmanager last answered.",
+        db=db,
+    )
+    if start_reading:
+        board.start(db, s)
+    return app
