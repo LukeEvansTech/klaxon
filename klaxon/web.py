@@ -118,7 +118,7 @@ def create_app(s: Settings, db: DB, start_reading: bool = False) -> FastAPI:
 
     pages.errors(app, tpl, version=c.version)
     pages.notifications_page(app, tpl, db=db)
-    api.mount(app, name="klaxon", version=c.version, db=db, ledger=False)
+    api.mount(app, name="klaxon", version=c.version, db=db, ledger=False, common=c)
 
     def read_at() -> float:
         at = pages.moment(store.last_read(db))
