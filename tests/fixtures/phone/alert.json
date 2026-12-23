@@ -24,6 +24,7 @@
       "value": "critical"
     }
   ],
+  "link": null,
   "runbook_url": "https://runbooks.example/backup",
   "source_url": "https://prometheus.example/graph?g0.expr=up",
   "state_label": "Critical",

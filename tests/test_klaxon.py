@@ -305,10 +305,30 @@ def test_which_one_is_never_the_exporters_own_address():
     assert words.which({"instance": "10.1.2.3:8080", "pod": "exporter-0", "node": "n1"}) == "n1"
 
 
+def test_a_rule_can_link_to_what_the_alert_is_about(app, am):
+    where = {"link_url": "https://home.example/x"}
+    one = am.fire("A", "warning", notes={**where, "link_name": "Home <Hub>"})
+    got = app.web.get(f"/api/v1/alerts/{one}").json()
+    assert got["link"] == {"name": "Home <Hub>", "url": "https://home.example/x"}
+    assert "Link: https://home.example/x" in got["report"]
+    assert ">Open Home &lt;Hub&gt;</a>" in app.web.get(f"/alerts/{one}").text
+    unnamed = am.fire("B", "warning", notes=where)
+    assert app.web.get(f"/api/v1/alerts/{unnamed}").json()["link"]["name"] == "link"
+
+
 def test_only_web_links_are_shown(app, am):
-    one = am.fire("A", "warning", notes={"runbook_url": "javascript:alert(1)", "summary": "<b>x"})
+    bad = {"runbook_url": "javascript:alert(1)", "link_url": "javascript:alert(2)"}
+    one = am.fire("A", "warning", notes={**bad, "summary": "<b>x"})
     page = app.web.get(f"/alerts/{one}").text
     assert "javascript:" not in page and "&lt;b&gt;x" in page
+
+
+def test_a_link_a_rule_got_wrong_does_not_hide_the_alert(app, am):
+    bad = {"runbook_url": "https:///x", "link_url": "https://home.example/Attic sensor"}
+    one = am.fire("A", "warning", notes=bad)
+    got = app.web.get(f"/api/v1/alerts/{one}").json()
+    assert got["link"] is None and got["runbook_url"] is None
+    assert app.web.get(f"/alerts/{one}").status_code == 200
 
 
 def test_metrics_carry_the_last_good_read(app):

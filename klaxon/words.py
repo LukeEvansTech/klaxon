@@ -51,6 +51,7 @@ def said(annotations: dict[str, str]) -> str:
 def report(a: dict[str, Any]) -> str:
     """A shown alert as plain text, to paste somewhere that knows nothing of it. Times stay UTC."""
     silence = a["silence"] or {}
+    link = a["link"] or {}
     facts = [
         ("State", a["state_label"]),
         ("Severity", a["severity_label"]),
@@ -59,6 +60,7 @@ def report(a: dict[str, Any]) -> str:
         ("Silenced until", silence.get("ends_at")),
         ("Silenced by", silence.get("by")),
         ("Silence reason", silence.get("comment")),
+        ("Link", link.get("url")),
         ("Runbook", a["runbook_url"]),
         ("Query", a["source_url"]),
     ]

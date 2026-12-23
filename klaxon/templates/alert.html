@@ -32,6 +32,7 @@
     </form>
     {% endfor %}
     {% endif %}
+    {% if a.link %}<a class="btn" href="{{ fk.href(a.link.url) }}">Open {{ a.link.name }}</a>{% endif %}
     {% if a.runbook_url %}<a class="btn" href="{{ fk.href(a.runbook_url) }}">Open runbook</a>{% endif %}
     {% if a.source_url %}<a class="btn" href="{{ fk.href(a.source_url) }}">Open query</a>{% endif %}
   </div>

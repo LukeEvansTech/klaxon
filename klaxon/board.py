@@ -114,13 +114,24 @@ def _common(
         "summary": annotations.get("summary", "").strip(),
         "text": words.said(annotations),
         "labels": [{"name": k, "value": v} for k, v in sorted(labels.items())],
+        "link": _link(annotations),
         "runbook_url": _web(annotations.get("runbook_url", "")),
         "source_url": _web(source),
     }
 
 
+def _link(annotations: dict[str, str]) -> dict[str, str] | None:
+    """Where the alert is put right, such as the app it is about, if its rule says."""
+    url = _web(annotations.get("link_url", ""))
+    return {"name": annotations.get("link_name", "").strip() or "link", "url": url} if url else None
+
+
 def _web(link: str) -> str | None:
-    return link if link.startswith(("https://", "http://")) else None
+    """The link, or none when a page could not show it: a rule's mistake must not hide the alert."""
+    try:
+        return pages.href(link) if link.startswith(("https://", "http://")) else None
+    except ValueError:
+        return None
 
 
 def _silence(a: dict[str, Any]) -> dict[str, Any] | None:

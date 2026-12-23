@@ -20,6 +20,10 @@
       "value": "warning"
     }
   ],
+  "link": {
+    "name": "Home Assistant",
+    "url": "https://home.example/config/devices"
+  },
   "runbook_url": null,
   "source_url": "https://prometheus.example/graph?g0.expr=up",
   "state_label": "Silenced",
@@ -48,5 +52,5 @@
       "label": "1 week"
     }
   ],
-  "report": "Alert: BatteryLow (Attic sensor)\n\nThe battery is at 9%.\n\nState: Silenced\nSeverity: Warning\nStarted: 2025-12-30T01:00:00Z\nSilenced until: 2026-01-05T07:00:00Z\nSilenced by: Sam\nSilence reason: New battery arrives on Friday\nQuery: https://prometheus.example/graph?g0.expr=up\n\nLabels:\n- alertname: BatteryLow\n- friendly_name: Attic sensor\n- severity: warning"
+  "report": "Alert: BatteryLow (Attic sensor)\n\nThe battery is at 9%.\n\nState: Silenced\nSeverity: Warning\nStarted: 2025-12-30T01:00:00Z\nSilenced until: 2026-01-05T07:00:00Z\nSilenced by: Sam\nSilence reason: New battery arrives on Friday\nLink: https://home.example/config/devices\nQuery: https://prometheus.example/graph?g0.expr=up\n\nLabels:\n- alertname: BatteryLow\n- friendly_name: Attic sensor\n- severity: warning"
 }
