@@ -47,5 +47,6 @@
       "hours": 168,
       "label": "1 week"
     }
-  ]
+  ],
+  "report": "Alert: UpdateWaiting (switch-04)\n\nA firmware update is waiting.\n\nState: Silenced\nSeverity: Warning\nStarted: 2026-01-01T13:00:00Z\nSilenced until: 2026-01-03T07:00:00Z\nSilenced by: Klaxon\nSilence reason: Silenced for 1 day from Klaxon\nQuery: https://prometheus.example/graph?g0.expr=up\n\nLabels:\n- alertname: UpdateWaiting\n- device: switch-04\n- severity: warning"
 }

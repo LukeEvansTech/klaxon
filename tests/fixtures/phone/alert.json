@@ -46,5 +46,6 @@
       "hours": 168,
       "label": "1 week"
     }
-  ]
+  ],
+  "report": "Alert: BackupTargetFull (vault-02.example)\n\n94% of vault-02 is used and it fills at 3% a day, so backups stop in about two days.\n\nThe backup target is nearly full.\n\nState: Critical\nSeverity: Critical\nStarted: 2026-01-02T08:24:00Z\nRunbook: https://runbooks.example/backup\nQuery: https://prometheus.example/graph?g0.expr=up\n\nLabels:\n- alertname: BackupTargetFull\n- instance: vault-02.example\n- job: node\n- severity: critical"
 }

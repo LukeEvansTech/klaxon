@@ -2,6 +2,7 @@
 never called delivered, and a silence covers the one alert it was asked for."""
 
 import datetime as dt
+import html
 import json
 import re
 import sqlite3
@@ -97,6 +98,29 @@ def test_a_refusal_shows_on_the_alerts_own_page(app, am):
     am.hush("Sam", "known", device="a")
     page = app.web.post(f"/alerts/{one}/silence", data={"hours": 4})
     assert page.status_code == 409 and "already silenced" in page.text
+
+
+def test_an_alert_can_be_copied_and_shared_whole(app, am):
+    one = am.fire("Full", "critical", hours=2, notes={"summary": "Nearly <full>."}, device="a")
+    text = app.web.get(f"/api/v1/alerts/{one}").json()["report"]
+    since = (NOW - dt.timedelta(hours=2)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    assert text == (
+        "Alert: Full (a)\n\nNearly <full>.\n\n"
+        f"State: Critical\nSeverity: Critical\nStarted: {since}\n"
+        "Query: https://prometheus.example/graph?g0.expr=up\n\n"
+        "Labels:\n- alertname: Full\n- device: a\n- severity: critical"
+    )
+    page = app.web.get(f"/alerts/{one}").text
+    for button in ("copy", "share"):
+        assert html.unescape(re.search(f'data-{button}="([^"]*)"', page)[1]) == text
+
+
+def test_a_silenced_alerts_text_says_by_whom_until_when_and_why(app, am):
+    one = am.fire("Hushed", "critical", device="a")
+    am.hush("Sam", "known", hours=5, device="a")
+    until = (NOW + dt.timedelta(hours=5)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    said = f"Silenced until: {until}\nSilenced by: Sam\nSilence reason: known\n"
+    assert said in app.web.get(f"/api/v1/alerts/{one}").json()["report"]
 
 
 def test_another_sites_page_cannot_silence_or_forge(app, am):

@@ -50,7 +50,8 @@
           "hours": 168,
           "label": "1 week"
         }
-      ]
+      ],
+      "report": "Alert: BackupTargetFull (vault-02.example)\n\n94% of vault-02 is used and it fills at 3% a day, so backups stop in about two days.\n\nThe backup target is nearly full.\n\nState: Critical\nSeverity: Critical\nStarted: 2026-01-02T08:24:00Z\nRunbook: https://runbooks.example/backup\nQuery: https://prometheus.example/graph?g0.expr=up\n\nLabels:\n- alertname: BackupTargetFull\n- instance: vault-02.example\n- job: node\n- severity: critical"
     },
     {
       "id": "b28eb0f9a2dead71",
@@ -96,7 +97,8 @@
           "hours": 168,
           "label": "1 week"
         }
-      ]
+      ],
+      "report": "Alert: TunnelDown (branch-office)\n\nThe tunnel to the branch office is down.\n\nState: Critical\nSeverity: Critical\nStarted: 2026-01-02T06:00:00Z\nQuery: https://prometheus.example/graph?g0.expr=up\n\nLabels:\n- alertname: TunnelDown\n- name: branch-office\n- severity: critical"
     },
     {
       "id": "1cb0f1b698510b4d",
@@ -142,7 +144,8 @@
           "hours": 168,
           "label": "1 week"
         }
-      ]
+      ],
+      "report": "Alert: DeviceOffline (Hallway lamp)\n\nThe device has not answered for 15 minutes.\n\nState: Warning\nSeverity: Warning\nStarted: 2026-01-02T04:00:00Z\nQuery: https://prometheus.example/graph?g0.expr=up\n\nLabels:\n- alertname: DeviceOffline\n- friendly_name: Hallway lamp\n- severity: warning"
     },
     {
       "id": "83f587a6d4a54076",
@@ -188,7 +191,8 @@
           "hours": 168,
           "label": "1 week"
         }
-      ]
+      ],
+      "report": "Alert: DeviceOffline (Garage heater)\n\nThe device has not answered for 15 minutes.\n\nState: Warning\nSeverity: Warning\nStarted: 2026-01-01T04:00:00Z\nQuery: https://prometheus.example/graph?g0.expr=up\n\nLabels:\n- alertname: DeviceOffline\n- friendly_name: Garage heater\n- severity: warning"
     },
     {
       "id": "24a5d1fb67c5585e",
@@ -234,7 +238,8 @@
           "hours": 168,
           "label": "1 week"
         }
-      ]
+      ],
+      "report": "Alert: CertificateExpiring (shop.example)\n\nThe certificate runs out in 9 days.\n\nState: Warning\nSeverity: Warning\nStarted: 2025-12-31T05:00:00Z\nQuery: https://prometheus.example/graph?g0.expr=up\n\nLabels:\n- alertname: CertificateExpiring\n- severity: warning\n- target: shop.example"
     }
   ],
   "quiet": [
@@ -287,7 +292,8 @@
           "hours": 168,
           "label": "1 week"
         }
-      ]
+      ],
+      "report": "Alert: UpdateWaiting (switch-04)\n\nA firmware update is waiting.\n\nState: Silenced\nSeverity: Warning\nStarted: 2026-01-01T13:00:00Z\nSilenced until: 2026-01-03T07:00:00Z\nSilenced by: Klaxon\nSilence reason: Silenced for 1 day from Klaxon\nQuery: https://prometheus.example/graph?g0.expr=up\n\nLabels:\n- alertname: UpdateWaiting\n- device: switch-04\n- severity: warning"
     },
     {
       "id": "da677d6339675ff3",
@@ -338,7 +344,8 @@
           "hours": 168,
           "label": "1 week"
         }
-      ]
+      ],
+      "report": "Alert: BatteryLow (Attic sensor)\n\nThe battery is at 9%.\n\nState: Silenced\nSeverity: Warning\nStarted: 2025-12-30T01:00:00Z\nSilenced until: 2026-01-05T07:00:00Z\nSilenced by: Sam\nSilence reason: New battery arrives on Friday\nQuery: https://prometheus.example/graph?g0.expr=up\n\nLabels:\n- alertname: BatteryLow\n- friendly_name: Attic sensor\n- severity: warning"
     },
     {
       "id": "5f9a9fbc1172ed64",
@@ -380,7 +387,8 @@
           "hours": 168,
           "label": "1 week"
         }
-      ]
+      ],
+      "report": "Alert: RegistryLimitNear\n\nTwo thirds of today's image pulls are used.\n\nState: Info, not sent\nSeverity: Info\nStarted: 2026-01-02T08:00:00Z\nQuery: https://prometheus.example/graph?g0.expr=up\n\nLabels:\n- alertname: RegistryLimitNear\n- severity: info"
     }
   ]
 }
