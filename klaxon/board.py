@@ -68,7 +68,7 @@ def live(a: dict[str, Any]) -> dict[str, Any]:
         word, tone = f"{word}, not sent", "plain"  # routed to the receiver that does nothing
     else:
         quiet = False
-    return {
+    shown = {
         **_common(a["fingerprint"], a["labels"], a["annotations"], a.get("generatorURL", "")),
         "state_label": word,
         "tone": tone,
@@ -79,6 +79,7 @@ def live(a: dict[str, Any]) -> dict[str, Any]:
         "silence": silence,
         "silence_for": [{"hours": h, "label": text} for h, text in HOURS.items()],
     }
+    return {**shown, "report": words.report(shown)}
 
 
 def past(row: dict[str, Any]) -> dict[str, Any]:
@@ -86,7 +87,7 @@ def past(row: dict[str, Any]) -> dict[str, Any]:
     or it cleared a moment ago."""
     end = row["ended"]
     took = dt.datetime.fromisoformat(end or row["seen"]) - dt.datetime.fromisoformat(row["started"])
-    return {
+    shown = {
         **_common(row["fingerprint"], row["labels"], row["annotations"], row["source"]),
         "state_label": "Cleared" if end else "Not reported just now",
         "tone": "ok" if end else "warn",
@@ -97,6 +98,7 @@ def past(row: dict[str, Any]) -> dict[str, Any]:
         "silence": None,
         "silence_for": [],
     }
+    return {**shown, "report": words.report(shown)}
 
 
 def _common(

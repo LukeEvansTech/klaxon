@@ -48,6 +48,30 @@ def said(annotations: dict[str, str]) -> str:
     return ""
 
 
+def report(a: dict[str, Any]) -> str:
+    """A shown alert as plain text, to paste somewhere that knows nothing of it. Times stay UTC."""
+    silence = a["silence"] or {}
+    facts = [
+        ("State", a["state_label"]),
+        ("Severity", a["severity_label"]),
+        ("Started", a["started_at"]),
+        ("Cleared", a["ended_at"]),
+        ("Silenced until", silence.get("ends_at")),
+        ("Silenced by", silence.get("by")),
+        ("Silence reason", silence.get("comment")),
+        ("Runbook", a["runbook_url"]),
+        ("Query", a["source_url"]),
+    ]
+    parts = [
+        f"Alert: {a['name']}" + (f" ({a['which']})" if a["which"] else ""),
+        a["text"],
+        a["summary"] if a["summary"] != a["text"] else "",
+        "\n".join(f"{name}: {value}" for name, value in facts if value),
+        "Labels:\n" + "\n".join(f"- {one['name']}: {one['value']}" for one in a["labels"]),
+    ]
+    return "\n\n".join(filter(None, parts))
+
+
 def notification(group: dict[str, Any]) -> tuple[str, str, list[dict[str, Any]], bool]:
     """The title and body for one webhook call, the alerts it is about, and whether they fire.
     The worst comes first and names the severity.

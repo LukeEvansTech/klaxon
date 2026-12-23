@@ -29,5 +29,6 @@
   "ended_at": "2026-01-02T04:00:00Z",
   "lasted": "1 h",
   "silence": null,
-  "silence_for": []
+  "silence_for": [],
+  "report": "Alert: HostDown (press-01)\n\npress-01 needed a look.\n\nState: Cleared\nSeverity: Warning\nStarted: 2026-01-02T03:00:00Z\nCleared: 2026-01-02T04:00:00Z\n\nLabels:\n- alertname: HostDown\n- name: press-01\n- severity: warning"
 }
