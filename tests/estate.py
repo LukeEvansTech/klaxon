@@ -163,7 +163,11 @@ def example(am: Alertmanager) -> dict[str, str]:
         "BatteryLow",
         "warning",
         hours=80,
-        notes={"summary": "The battery is at 9%."},
+        notes={
+            "summary": "The battery is at 9%.",
+            "link_url": "https://home.example/config/devices",
+            "link_name": "Home Assistant",
+        },
         friendly_name="Attic sensor",
     )
     am.hush("Sam", "New battery arrives on Friday", hours=70, friendly_name="Attic sensor")

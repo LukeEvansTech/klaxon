@@ -114,9 +114,16 @@ def _common(
         "summary": annotations.get("summary", "").strip(),
         "text": words.said(annotations),
         "labels": [{"name": k, "value": v} for k, v in sorted(labels.items())],
+        "link": _link(annotations),
         "runbook_url": _web(annotations.get("runbook_url", "")),
         "source_url": _web(source),
     }
+
+
+def _link(annotations: dict[str, str]) -> dict[str, str] | None:
+    """Where the alert is put right, such as the app it is about, if its rule says."""
+    url = _web(annotations.get("link_url", ""))
+    return {"name": annotations.get("link_name", "").strip() or "link", "url": url} if url else None
 
 
 def _web(link: str) -> str | None:

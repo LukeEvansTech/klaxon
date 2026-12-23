@@ -20,6 +20,7 @@
       "value": "warning"
     }
   ],
+  "link": null,
   "runbook_url": null,
   "source_url": "https://prometheus.example/graph?g0.expr=up",
   "state_label": "Silenced",

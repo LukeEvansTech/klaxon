@@ -22,6 +22,7 @@
           "value": "warning"
         }
       ],
+      "link": null,
       "runbook_url": null,
       "source_url": null,
       "state_label": "Cleared",
@@ -56,6 +57,7 @@
           "value": "warning"
         }
       ],
+      "link": null,
       "runbook_url": null,
       "source_url": null,
       "state_label": "Cleared",

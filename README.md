@@ -18,6 +18,8 @@ A push message says what was wrong when it was sent. Klaxon shows what still is.
   say otherwise. A silence made anywhere else can be seen here but not ended.
 - **Copy alert** and **Share alert** give the whole alert as plain text (its words, times in UTC,
   links and labels), to paste into a chat or a coding assistant.
+- **Links** come from the alert's rule. The annotations `link_url` and `link_name` add an "Open
+  <name>" button for the app the alert is about; `runbook_url` adds "Open runbook".
 - **History** comes from a read every 30 seconds. An alert is kept for a year after it clears.
 - **Notifications** are Alertmanager's own: its routes still decide what is sent, how it is grouped
   and how often it repeats. A critical alert is time-sensitive, one that clears makes no sound and
