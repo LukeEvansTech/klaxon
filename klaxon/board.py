@@ -127,7 +127,11 @@ def _link(annotations: dict[str, str]) -> dict[str, str] | None:
 
 
 def _web(link: str) -> str | None:
-    return link if link.startswith(("https://", "http://")) else None
+    """The link, or none when a page could not show it: a rule's mistake must not hide the alert."""
+    try:
+        return pages.href(link) if link.startswith(("https://", "http://")) else None
+    except ValueError:
+        return None
 
 
 def _silence(a: dict[str, Any]) -> dict[str, Any] | None:

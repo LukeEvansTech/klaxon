@@ -323,6 +323,14 @@ def test_only_web_links_are_shown(app, am):
     assert "javascript:" not in page and "&lt;b&gt;x" in page
 
 
+def test_a_link_a_rule_got_wrong_does_not_hide_the_alert(app, am):
+    bad = {"runbook_url": "https:///x", "link_url": "https://home.example/Attic sensor"}
+    one = am.fire("A", "warning", notes=bad)
+    got = app.web.get(f"/api/v1/alerts/{one}").json()
+    assert got["link"] is None and got["runbook_url"] is None
+    assert app.web.get(f"/alerts/{one}").status_code == 200
+
+
 def test_metrics_carry_the_last_good_read(app):
     app.now()
     text = app.web.get("/metrics").text
