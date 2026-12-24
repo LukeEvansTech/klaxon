@@ -19,7 +19,7 @@ def main() -> None:
     from tests.estate import NOW, Alertmanager, example, z
 
     s = config.load()
-    db = DB(s.common.db_path, store.SCHEMA)
+    db = DB(s.common.db_path, store.SCHEMA, store.migrate)
     for n, (name, which, began, lasted) in enumerate(
         [
             ("HostDown", "press-01", 6, 1),

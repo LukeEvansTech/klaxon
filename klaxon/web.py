@@ -20,6 +20,7 @@ HERE = Path(__file__).parent
 TABS = [
     ("now", "Now", "/"),
     ("history", "History", "/history"),
+    ("noisiest", "Noisiest", "/noisiest"),
     ("notifications", "Notifications", "/notifications"),
 ]
 Fingerprint = InPath(pattern=r"^[0-9a-f]{1,32}$")
@@ -58,6 +59,10 @@ def create_app(s: Settings, db: DB, start_reading: bool = False) -> FastAPI:
             request, "history.html", "history", alerts=[board.past(r) for r in rows], pg=pg, q=q
         )
 
+    @app.get("/noisiest", response_class=HTMLResponse)
+    def noisiest(request: Request):
+        return show(request, "noisiest.html", "noisiest", rules=board.noisiest(db))
+
     @app.get("/alerts/{number}", response_class=HTMLResponse)
     def alert(request: Request, number: str = Fingerprint):
         try:
@@ -94,6 +99,10 @@ def create_app(s: Settings, db: DB, start_reading: bool = False) -> FastAPI:
         page = api.page_number(request)
         rows, total = store.ended(db, q.strip(), page)
         return api.paged([board.past(r) for r in rows], page, total, store.PER_PAGE)
+
+    @app.get("/api/v1/noisiest")
+    def api_noisiest() -> dict[str, Any]:
+        return {"items": board.noisiest(db)}
 
     @app.get("/api/v1/alerts/{number}")
     def api_alert(number: str = Fingerprint) -> dict[str, Any]:

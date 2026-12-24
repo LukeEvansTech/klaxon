@@ -172,6 +172,19 @@ def now(db: DB, s: Settings) -> dict[str, Any]:
     }
 
 
+def noisiest(db: DB) -> list[dict[str, Any]]:
+    """The rules that fired most often, the first most of all."""
+    return [
+        {
+            "name": r["name"],
+            "fired": r["fired"],
+            "lasted": pages.duration(max(0.0, r["seconds"])),
+            "last_at": r["last_at"],
+        }
+        for r in store.noisiest(db)
+    ]
+
+
 def one(db: DB, s: Settings, fingerprint: str) -> dict[str, Any]:
     """One alert: as it stands, or how it was the last time it fired."""
     for a in _read(db, s):

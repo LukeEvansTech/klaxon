@@ -21,6 +21,7 @@ A push message says what was wrong when it was sent. Klaxon shows what still is.
 - **Links** come from the alert's rule. The annotations `link_url` and `link_name` add an "Open
   <name>" button for the app the alert is about; `runbook_url` adds "Open runbook".
 - **History** comes from a read every 30 seconds. An alert is kept for a year after it clears.
+- **Noisiest** lists the 20 rules that fired most often in the history, and for how long in all.
 - **Notifications** are Alertmanager's own: its routes still decide what is sent, how it is grouped
   and how often it repeats. A critical alert is time-sensitive, one that clears makes no sound and
   replaces the alert that said it fired.
@@ -69,6 +70,7 @@ sign-in, and let only Alertmanager reach the webhook without one.
 | ------------------------------------ | ----------------------------------------------------------- |
 | `GET /api/v1/now`                    | `firing`, `quiet`, `notices` and `read_at`                  |
 | `GET /api/v1/history`                | What has cleared, 50 to a page. Takes `q` and `page`        |
+| `GET /api/v1/noisiest`               | The 20 rules that fired most often, in `items`              |
 | `GET /api/v1/alerts/{id}`            | One alert as it stands, or as it was the last time it fired |
 | `POST /api/v1/alerts/{id}/silence`   | `{"hours": 4}`, 24 or 168. Answers with the alert           |
 | `DELETE /api/v1/alerts/{id}/silence` | Ends a silence made here. Answers with the alert            |
