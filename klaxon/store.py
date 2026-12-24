@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import threading
 from typing import Any
 
 from fieldkit.db import DB
@@ -32,10 +33,19 @@ PER_PAGE = 50
 GONE_AFTER = dt.timedelta(minutes=3)
 GAP = dt.timedelta(seconds=90)  # between two reads of one unbroken run; config keeps reads closer
 KEEP = dt.timedelta(days=365)
+_RECORDING = threading.Lock()
 
 
 def record(db: DB, alerts: list[dict[str, Any]], now: str) -> None:
-    """Keep one good read. An alert missing for ``GONE_AFTER`` of unbroken reads ended when it was
+    """Keep one good read, one at a time: the loop's and a page's can arrive together. After an
+    outage one would else take the other's word that reading is unbroken, with a start from before
+    the outage, and end every alert it does not have."""
+    with _RECORDING:
+        _record(db, alerts, now)
+
+
+def _record(db: DB, alerts: list[dict[str, Any]], now: str) -> None:
+    """An alert missing for ``GONE_AFTER`` of unbroken reads ended when it was
     last seen; one that comes back with the same start was never gone."""
     at = dt.datetime.fromisoformat(now)
     gone = alertmanager.stamp(at - GONE_AFTER)
