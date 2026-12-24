@@ -88,6 +88,44 @@ def test_a_silence_made_elsewhere_is_not_ended_here(app, am):
     assert app.web.get(f"/api/v1/alerts/{one}").json()["silence"]["ours"] is False
 
 
+def test_every_silence_is_listed_and_any_can_be_ended(app, am):
+    for device in ("a", "b"):
+        am.fire("Off", "critical", device=device)
+    wide = am.hush("Sam", "works", hours=9, alertname="Off")
+    am.silences[wide]["matchers"].append(
+        {"name": "device", "value": "x.*", "isRegex": True, "isEqual": False}
+    )
+    am.hush("Alex", "known <b>", hours=5, device="a")
+    am.silences[am.hush("Sam", "over", device="b")]["status"]["state"] = "expired"
+    later = am.hush("Sam", "later", hours=30, device="b")
+    am.silences[later]["status"]["state"] = "pending"
+    got = app.web.get("/api/v1/silences").json()["items"]
+    assert [(i["by"], i["started"]) for i in got] == [("Alex", True), ("Sam", True), ("Sam", False)]
+    assert got[1]["matchers"] == "alertname = Off, device !~ x.*"
+    page = app.web.get("/silences").text
+    assert "known &lt;b&gt;" in page and "Not started" in page
+    left = app.web.delete(f"/api/v1/silences/{wide}")
+    assert [i["comment"] for i in left.json()["items"]] == ["known <b>", "later"]
+    assert app.web.delete(f"/api/v1/silences/{wide}").status_code == 409
+    assert app.web.post(f"/silences/{wide}/end").status_code == 409
+    assert app.web.post(f"/silences/{later}/end").status_code == 303 and later not in am.silences
+
+
+def test_silences_that_could_not_be_read_are_never_shown_as_none(app, am, monkeypatch):
+    whole = am.request
+
+    def no_silences(method, url, **more):
+        am.down = url.endswith("/silences")
+        return whole(method, url, **more)
+
+    monkeypatch.setattr(board.alertmanager.net, "request", no_silences)
+    for path in ("/silences", "/api/v1/silences"):
+        got = app.web.get(path)
+        assert (
+            got.status_code == 502 and "is not known" in got.text and "Nothing is" not in got.text
+        )
+
+
 @pytest.mark.parametrize("hours", [0, 5, 100000])
 def test_only_the_offered_lengths_are_taken(app, am, hours):
     one = am.fire("A", "warning")
@@ -130,6 +168,7 @@ def test_another_sites_page_cannot_silence_or_forge(app, am):
     evil = {"Origin": "https://evil.example"}
     for path, body in (
         (f"/api/v1/alerts/{one}/silence", {"hours": 4}),
+        ("/silences/1/end", None),
         ("/hooks/alertmanager", group(told("firing", one, alertname="A"))),
     ):
         assert app.web.post(path, json=body, headers=evil).status_code == 403
@@ -324,7 +363,7 @@ def test_a_failed_read_ends_nothing(app, am):
 
 def test_an_unknown_alert_is_a_404_and_a_wrong_address_never_reaches_alertmanager(app):
     assert app.web.get("/api/v1/alerts/abc123").status_code == 404
-    assert app.web.get("/api/v1/alerts/../silences").status_code in (404, 422)
+    assert app.web.get("/api/v1/alerts/../receivers").status_code in (404, 422)
     assert app.web.get("/api/v1/alerts/NOPE").status_code == 422
 
 
@@ -467,6 +506,7 @@ def test_the_phones_fixtures_are_real_answers(app, am, request, monkeypatch):
         ("now", "now"),
         ("history", "history"),
         ("noisiest", "noisiest"),
+        ("silences", "silences"),
         ("alert", f"alerts/{ids['backup']}"),
         ("silenced", f"alerts/{ids['ours']}"),
         ("elsewhere", f"alerts/{ids['silenced']}"),

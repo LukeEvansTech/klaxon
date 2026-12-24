@@ -55,9 +55,11 @@ class Alertmanager:
         self.held = [a for a in self.held if a["fingerprint"] != number]
 
     def hush(self, by: str, comment: str, hours: int = 24, **match: str) -> str:
-        number = f"s{len(self.silences) + 1}"
+        number = f"{len(self.silences) + 1:08x}"
         self.silences[number] = {
             "id": number,
+            "status": {"state": "active"},
+            "startsAt": z(NOW - dt.timedelta(hours=2)),
             "createdBy": by,
             "comment": comment,
             "endsAt": z(NOW + dt.timedelta(hours=hours)),
@@ -86,8 +88,8 @@ class Alertmanager:
         elif (method, path) == ("GET", "silences"):
             answer = list(self.silences.values())
         elif (method, path) == ("POST", "silences"):
-            number = f"s{len(self.silences) + 1}"
-            self.silences[number] = {"id": number, **json_body}
+            number = f"{len(self.silences) + 1:08x}"
+            self.silences[number] = {"id": number, "status": {"state": "active"}, **json_body}
             answer = {"silenceID": number}
         elif method == "DELETE" and path.startswith("silence/"):
             del self.silences[path.split("/")[1]]

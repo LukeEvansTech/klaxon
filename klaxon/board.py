@@ -20,13 +20,14 @@ from .config import Settings
 
 log = logging.getLogger(__name__)
 UNREAD = "Alertmanager did not answer, so what is firing now is not known."
+UNREAD_SILENCES = "Alertmanager did not answer, so what is silenced now is not known."
 
 
 class Unread(api.Problem):
     """Alertmanager could not be read: never shown as nothing firing."""
 
-    def __init__(self) -> None:
-        super().__init__(502, UNREAD)
+    def __init__(self, said: str = UNREAD) -> None:
+        super().__init__(502, said)
 
 
 def _read(db: DB, s: Settings) -> list[dict[str, Any]]:
@@ -213,10 +214,46 @@ def end_silence(db: DB, s: Settings, fingerprint: str) -> dict[str, Any]:
     if not a["silences"]:
         raise api.Problem(409, "This alert is not silenced")
     if any(held["createdBy"] != alertmanager.BY for held in a["silences"]):
-        raise api.Problem(409, "This silence was not made in Klaxon. End it in Alertmanager")
+        raise api.Problem(409, "This silence was not made in Klaxon. End it under Silences")
     for held in a["silences"]:
         _write(lambda held=held: alertmanager.end_silence(s.alertmanager, held["id"]))
     return one(db, s, fingerprint)
+
+
+def silences(db: DB, s: Settings) -> dict[str, Any]:
+    """Every silence that is on or still to start, the first to end first, and what each covers."""
+    try:
+        found = _read(db, s)
+        held = alertmanager.silences(s.alertmanager)
+    except Exception as e:  # as for the alerts: never shown as no silences
+        log.warning("Silences not read: %s", type(e).__name__)
+        raise Unread(UNREAD_SILENCES) from e
+    items = sorted((_listed(one_held, found) for one_held in held), key=lambda i: i["ends_at"])
+    return {"read_at": alertmanager.now(), "items": items}
+
+
+def _listed(held: dict[str, Any], found: list[dict[str, Any]]) -> dict[str, Any]:
+    return {
+        "id": held["id"],
+        "matchers": ", ".join(words.matcher(m) for m in held["matchers"]),
+        "by": held["createdBy"],
+        "comment": held["comment"],
+        "started": held["status"]["state"] == "active",
+        "starts_at": alertmanager.stamp(held["startsAt"]),
+        "ends_at": alertmanager.stamp(held["endsAt"]),
+        "covers": sum(held["id"] in a["status"]["silencedBy"] for a in found),
+    }
+
+
+def end_any(db: DB, s: Settings, silence_id: str) -> dict[str, Any]:
+    """End one silence of the list, whoever made it, and answer with the others. They are not read
+    again: a read that failed would pass for a silence that did not end."""
+    held = silences(db, s)
+    left = [i for i in held["items"] if i["id"] != silence_id]
+    if len(left) == len(held["items"]):
+        raise api.Problem(409, "This silence has already ended")
+    _write(lambda: alertmanager.end_silence(s.alertmanager, silence_id))
+    return {**held, "items": left}
 
 
 def _firing(db: DB, s: Settings, fingerprint: str) -> tuple[dict[str, Any], list[dict[str, Any]]]:
