@@ -1,0 +1,33 @@
+{% extends "fieldkit_base.html" %} {% import "fieldkit_page.html" as p %}
+{% block title %}Silences{% endblock %}
+{% block main %}
+{% if failed %}
+{{ p.page_head("Silences", level=1) }}
+{{ p.failed("Alertmanager", failed, "Try again", "/silences") }}
+{% else %}
+{{ p.page_head("Silences", got["items"] | length, "silence", level=1, note="Read from Alertmanager " ~ (got.read_at | local)) }}
+{{ p.notices(notices) }}
+{% if got["items"] %}
+<div class="panel">
+  {% for s in got["items"] %}
+  {% set covers = "Covers " ~ fk.count(s.covers, "firing alert") if s.covers else "Covers nothing that fires now" %}
+  <div class="item">
+    <div>
+      <b>{{ s.matchers }}</b>
+      {% if s.comment %}<p>{{ s.comment }}</p>{% endif %}
+      <small class="row">
+        {% if not s.started %}{{ p.badge("Not started") }}<span>Starts {{ p.when(s.starts_at) }}</span>{% endif %}
+        <span>{{ covers }}</span>
+        <span>By {{ s.by or "someone unknown" }}</span>
+        <span>Until {{ p.when(s.ends_at) }}</span>
+      </small>
+      <form method="post" action="/silences/{{ s.id }}/end">
+        {{ p.button("End silence", confirm="End this silence? " ~ covers ~ ". If another program keeps it, it comes back.", aria_label="End silence: " ~ s.matchers) }}
+      </form>
+    </div>
+  </div>
+  {% endfor %}
+</div>
+{% else %}{{ p.empty("Nothing is silenced", "A silence shows here until it ends, whoever made it.") }}{% endif %}
+{% endif %}
+{% endblock %}

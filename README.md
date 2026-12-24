@@ -15,7 +15,10 @@ A push message says what was wrong when it was sent. Klaxon shows what still is.
   says when the always-firing `Watchdog` alert is missing.
 - **Silence** covers that one alert, by all its labels, for 4 hours, 1 day or 1 week. An alert that
   first fires later with the same labels and one more is covered too: Alertmanager has no way to
-  say otherwise. A silence made anywhere else can be seen here but not ended.
+  say otherwise.
+- **Silences** lists every silence Alertmanager holds, who made it and how many firing alerts it
+  covers, and ends any of them. One that another program keeps, such as an operator in a cluster,
+  comes back.
 - **Copy alert** and **Share alert** give the whole alert as plain text (its words, times in UTC,
   links and labels), to paste into a chat or a coding assistant.
 - **Links** come from the alert's rule. The annotations `link_url` and `link_name` add an "Open
@@ -72,6 +75,8 @@ sign-in, and let only Alertmanager reach the webhook without one.
 | `GET /api/v1/history`                | What has cleared, 50 to a page. Takes `q` and `page`        |
 | `GET /api/v1/noisiest`               | The 20 rules that fired most often, in `items`              |
 | `GET /api/v1/alerts/{id}`            | One alert as it stands, or as it was the last time it fired |
+| `GET /api/v1/silences`               | Every silence on or still to start, in `items`              |
+| `DELETE /api/v1/silences/{id}`       | Ends one, whoever made it. Answers with the list            |
 | `POST /api/v1/alerts/{id}/silence`   | `{"hours": 4}`, 24 or 168. Answers with the alert           |
 | `DELETE /api/v1/alerts/{id}/silence` | Ends a silence made here. Answers with the alert            |
 

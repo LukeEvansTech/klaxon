@@ -24,6 +24,13 @@ def severity(labels: dict[str, str]) -> tuple[str, str]:
     return SEVERITIES.get(raw, (raw.capitalize() or "Alert", "plain"))
 
 
+def matcher(m: dict[str, Any]) -> str:
+    """One condition of a silence, as Alertmanager's own pages write it."""
+    signs = {(True, False): "=", (False, False): "!=", (True, True): "=~", (False, True): "!~"}
+    sign = signs[m.get("isEqual", True), m["isRegex"]]
+    return f'{m["name"]} {sign} {m["value"] or "(empty)"}'
+
+
 def rank(labels: dict[str, str]) -> int:
     order = list(SEVERITIES)
     raw = labels.get("severity", "")

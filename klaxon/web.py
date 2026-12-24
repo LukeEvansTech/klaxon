@@ -20,10 +20,12 @@ HERE = Path(__file__).parent
 TABS = [
     ("now", "Now", "/"),
     ("history", "History", "/history"),
+    ("silences", "Silences", "/silences"),
     ("noisiest", "Noisiest", "/noisiest"),
     ("notifications", "Notifications", "/notifications"),
 ]
 Fingerprint = InPath(pattern=r"^[0-9a-f]{1,32}$")
+SilenceId = InPath(pattern=r"^[0-9A-Za-z-]{1,64}$")
 
 
 def create_app(s: Settings, db: DB, start_reading: bool = False) -> FastAPI:
@@ -62,6 +64,25 @@ def create_app(s: Settings, db: DB, start_reading: bool = False) -> FastAPI:
     @app.get("/noisiest", response_class=HTMLResponse)
     def noisiest(request: Request):
         return show(request, "noisiest.html", "noisiest", rules=board.noisiest(db))
+
+    def silence_list(request: Request, status: int = 200, notices: Any = ()) -> HTMLResponse:
+        try:
+            got = board.silences(db, s)
+        except board.Unread as e:
+            return show(request, "silences.html", "silences", e.status, failed=e.error)
+        return show(request, "silences.html", "silences", status, got=got, notices=notices)
+
+    @app.get("/silences", response_class=HTMLResponse)
+    def silences(request: Request):
+        return silence_list(request)
+
+    @app.post("/silences/{number}/end", dependencies=ours)
+    def page_end_any(request: Request, number: str = SilenceId):
+        try:
+            board.end_any(db, s, number)
+        except api.Problem as e:
+            return silence_list(request, e.status, [("bad", e.error)])
+        return RedirectResponse("/silences", 303)
 
     @app.get("/alerts/{number}", response_class=HTMLResponse)
     def alert(request: Request, number: str = Fingerprint):
@@ -115,6 +136,14 @@ def create_app(s: Settings, db: DB, start_reading: bool = False) -> FastAPI:
     @app.delete("/api/v1/alerts/{number}/silence", dependencies=ours)
     def api_end(number: str = Fingerprint) -> dict[str, Any]:
         return board.end_silence(db, s, number)
+
+    @app.get("/api/v1/silences")
+    def api_silences() -> dict[str, Any]:
+        return board.silences(db, s)
+
+    @app.delete("/api/v1/silences/{number}", dependencies=ours)
+    def api_end_any(number: str = SilenceId) -> dict[str, Any]:
+        return board.end_any(db, s, number)
 
     @app.post("/hooks/alertmanager", dependencies=ours)
     def hook(group: dict[str, Any] = Body()) -> dict[str, str]:

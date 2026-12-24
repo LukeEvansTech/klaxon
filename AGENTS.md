@@ -27,7 +27,8 @@ this file holds what the code does not say.
 - **A notification no phone took is a 5xx.** Alertmanager then tries again, and its failure metric
   is what tells a person that push is broken. Never answer 200 for `off` or `failed`.
 - **Alertmanager decides what is sent.** No routing, grouping or repeating is copied here.
-- **A silence made elsewhere is never ended here.** It may cover more than this alert.
+- **A silence made elsewhere is ended only from the list of silences**, which says what it covers,
+  never from an alert's page: it may cover more than that alert.
 - **An alert's words and links are another program's**: escaped, and only `http(s)` links are kept.
 - **Nothing private in the repository.** No real hostnames, alerts or tokens; tests and the demo
   use the invented ones in `tests/estate.py`.

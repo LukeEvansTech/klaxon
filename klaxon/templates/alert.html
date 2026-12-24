@@ -24,7 +24,9 @@
   <div class="row">
     {% if a.silence and a.silence.ours %}
     <form method="post" action="/alerts/{{ a.id }}/silence/end">{{ p.button("End silence", "primary") }}</form>
-    {% elif not a.silence %}
+    {% elif a.silence %}
+    <a class="btn" href="/silences">Open silences</a>
+    {% else %}
     {% for choice in a.silence_for %}
     <form method="post" action="/alerts/{{ a.id }}/silence">
       <input type="hidden" name="hours" value="{{ choice.hours }}">

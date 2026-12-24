@@ -7,7 +7,7 @@ from typing import Any
 
 from fieldkit import net
 
-BY = "Klaxon"  # who a silence made here is by; only these can be ended here
+BY = "Klaxon"  # who a silence made here is by
 HOURS = {4: "4 hours", 24: "1 day", 168: "1 week"}  # how long a silence made here may last
 RETRY = net.Retry(attempts=2, deadline=8)  # a person is waiting for the page
 STAMP = "%Y-%m-%dT%H:%M:%SZ"
@@ -35,6 +35,11 @@ def alerts(base: str) -> list[dict[str, Any]]:
     for a in found:
         a["silences"] = [held[i] for i in a["status"]["silencedBy"] if i in held]
     return found
+
+
+def silences(base: str) -> list[dict[str, Any]]:
+    """Every silence that is on or still to start, whoever made it."""
+    return [s for s in _get(base, "silences") if s["status"]["state"] != "expired"]
 
 
 def _silenced(found: list[dict[str, Any]]) -> bool:
