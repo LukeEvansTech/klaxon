@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import datetime as dt
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from fastapi import Body, Depends, FastAPI, Form
 from fastapi import Path as InPath
@@ -12,6 +14,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 from fieldkit import api, design, guard, metrics, pages
 from fieldkit.db import DB
+from pydantic import AwareDatetime
 
 from . import board, store
 from .config import Settings
@@ -111,6 +114,39 @@ def create_app(s: Settings, db: DB, start_reading: bool = False) -> FastAPI:
     def page_end(request: Request, number: str = Fingerprint):
         return change(request, number, lambda: board.end_silence(db, s, number))
 
+    def label_form(
+        request: Request, number: str, status: int = 200, error: str = "", **asked: Any
+    ) -> HTMLResponse:
+        try:
+            a = board.one(db, s, number)
+        except api.Problem as e:
+            return show(request, "alert.html", "now", e.status, failed=e.error)
+        soon = dt.datetime.now(ZoneInfo(c.timezone)) + dt.timedelta(hours=4)
+        asked = {"names": ["alertname"], "ends": f"{soon:%Y-%m-%dT%H:%M}", "why": "", **asked}
+        return show(request, "silence.html", "now", status, a=a, error=error, **asked)
+
+    @app.get("/alerts/{number}/silences", response_class=HTMLResponse)
+    def silence_form(request: Request, number: str = Fingerprint):
+        return label_form(request, number)
+
+    @app.post("/alerts/{number}/silences", dependencies=ours)
+    def page_silence_by(
+        request: Request,
+        number: str = Fingerprint,
+        label: list[str] = Form([]),
+        ends: str = Form(""),
+        why: str = Form("", max_length=200),
+    ):
+        try:
+            try:
+                at = dt.datetime.fromisoformat(ends).replace(tzinfo=ZoneInfo(c.timezone))
+            except ValueError as e:
+                raise api.Problem(422, "Choose when it ends") from e
+            board.silence_by(db, s, number, label, at, why)
+        except api.Problem as e:
+            return label_form(request, number, e.status, e.error, names=label, ends=ends, why=why)
+        return RedirectResponse("/silences", 303)
+
     @app.get("/api/v1/now")
     def api_now() -> dict[str, Any]:
         return board.now(db, s)
@@ -132,6 +168,17 @@ def create_app(s: Settings, db: DB, start_reading: bool = False) -> FastAPI:
     @app.post("/api/v1/alerts/{number}/silence", dependencies=ours)
     def api_silence(number: str = Fingerprint, hours: int = Body(embed=True)) -> dict[str, Any]:
         return board.silence(db, s, number, hours)
+
+    @app.post("/api/v1/alerts/{number}/silences", dependencies=ours)
+    def api_silence_by(
+        number: str = Fingerprint,
+        labels: list[str] = Body(),
+        ends_at: AwareDatetime = Body(),
+        comment: str = Body("", max_length=200),
+    ) -> dict[str, str]:
+        board.silence_by(db, s, number, labels, ends_at, comment)
+        # no list: a read that failed here would pass for a silence not made, and be sent again
+        return {"result": "silenced"}
 
     @app.delete("/api/v1/alerts/{number}/silence", dependencies=ours)
     def api_end(number: str = Fingerprint) -> dict[str, Any]:

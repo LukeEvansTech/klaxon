@@ -20,6 +20,7 @@ from .config import Settings
 
 log = logging.getLogger(__name__)
 UNREAD = "Alertmanager did not answer, so what is firing now is not known."
+LONGEST = dt.timedelta(days=365)  # a mistyped year must not hide an alert for good
 UNREAD_SILENCES = "Alertmanager did not answer, so what is silenced now is not known."
 
 
@@ -136,7 +137,7 @@ def _web(link: str) -> str | None:
 
 
 def _silence(a: dict[str, Any]) -> dict[str, Any] | None:
-    """The silence that lasts longest, or none. ``ours`` is one that can be ended here."""
+    """The silence that lasts longest, or none. ``ours`` is one its page can end."""
     if not a["status"]["silencedBy"]:
         return None
     if not a["silences"]:  # it ended between the two reads
@@ -146,8 +147,23 @@ def _silence(a: dict[str, Any]) -> dict[str, Any] | None:
         "by": last["createdBy"],
         "comment": last["comment"],
         "ends_at": alertmanager.stamp(last["endsAt"]),
-        "ours": all(s["createdBy"] == alertmanager.BY for s in a["silences"]),
+        "ours": _ours(a),
     }
+
+
+def _ours(a: dict[str, Any]) -> bool:
+    """Every silence on it was made here for it alone. One made here by fewer of its labels covers
+    other alerts too, so it is ended where that is said."""
+    return all(
+        held["createdBy"] == alertmanager.BY
+        and a["labels"].items()
+        <= {
+            m["name"]: m["value"]
+            for m in held["matchers"]
+            if m.get("isEqual", True) and not m["isRegex"]
+        }.items()
+        for held in a["silences"]
+    )
 
 
 def now(db: DB, s: Settings) -> dict[str, Any]:
@@ -207,14 +223,30 @@ def silence(db: DB, s: Settings, fingerprint: str, hours: int) -> dict[str, Any]
     return one(db, s, fingerprint)
 
 
+def silence_by(  # pylint: disable=too-many-arguments,too-many-positional-arguments
+    db: DB, s: Settings, fingerprint: str, names: list[str], ends: dt.datetime, why: str
+) -> None:
+    """Silence every alert that shares the named labels of this one, which may have cleared."""
+    labels = {i["name"]: i["value"] for i in one(db, s, fingerprint)["labels"]}
+    if not names:
+        raise api.Problem(422, "Choose at least one label")
+    if not all(labels.get(name) for name in names):
+        raise api.Problem(422, "This alert does not have all of those labels")
+    left = ends - dt.datetime.now(dt.timezone.utc)
+    if not dt.timedelta() < left <= LONGEST:
+        raise api.Problem(422, "Choose an end time within the next year")
+    chosen = {name: labels[name] for name in names}
+    comment = why.strip() or "Silenced from Klaxon"
+    _write(lambda: alertmanager.silence_labels(s.alertmanager, chosen, ends, comment))
+
+
 def end_silence(db: DB, s: Settings, fingerprint: str) -> dict[str, Any]:
-    """End every silence on the alert, when all were made here. One made elsewhere may cover
-    other alerts or be managed by something that would make it again."""
+    """End every silence on the alert, when all were made here for it alone."""
     a, _ = _firing(db, s, fingerprint)
     if not a["silences"]:
         raise api.Problem(409, "This alert is not silenced")
-    if any(held["createdBy"] != alertmanager.BY for held in a["silences"]):
-        raise api.Problem(409, "This silence was not made in Klaxon. End it under Silences")
+    if not _ours(a):
+        raise api.Problem(409, "This silence may cover other alerts. End it under Silences")
     for held in a["silences"]:
         _write(lambda held=held: alertmanager.end_silence(s.alertmanager, held["id"]))
     return one(db, s, fingerprint)

@@ -88,6 +88,68 @@ def test_a_silence_made_elsewhere_is_not_ended_here(app, am):
     assert app.web.get(f"/api/v1/alerts/{one}").json()["silence"]["ours"] is False
 
 
+def test_alerts_are_silenced_by_the_labels_they_share(app, am):
+    one = am.fire("Off", "critical", device="a")
+    am.fire("Off", "warning", device="b")
+    am.fire("Down", "critical", device="a")
+    ends = (NOW + dt.timedelta(days=3)).isoformat()
+    body = {"labels": ["alertname"], "ends_at": ends, "comment": "works"}
+    assert app.web.post(f"/api/v1/alerts/{one}/silences", json=body).status_code == 200
+    got = app.web.get("/api/v1/silences").json()["items"]
+    assert [(i["matchers"], i["covers"], i["comment"]) for i in got] == [
+        ("alertname = Off", 2, "works")
+    ]
+    assert got[0]["ends_at"] == (NOW + dt.timedelta(days=3)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    assert names(app.now()["firing"]) == ["Down"]
+    # it covers more than this alert, so its page does not end it
+    assert app.web.get(f"/api/v1/alerts/{one}").json()["silence"]["ours"] is False
+    assert app.web.delete(f"/api/v1/alerts/{one}/silence").status_code == 409 and am.silences
+
+
+def test_a_silence_made_here_and_widened_elsewhere_is_not_ended_from_the_page(app, am):
+    one = am.fire("Off", "critical", device="a")
+    app.web.post(f"/api/v1/alerts/{one}/silence", json={"hours": 4})
+    made = next(iter(am.silences.values()))["matchers"]
+    next(m for m in made if m["name"] == "device").update(value="a", isRegex=True)
+    assert app.web.get(f"/api/v1/alerts/{one}").json()["silence"]["ours"] is False
+
+
+def test_a_rule_is_silenced_from_an_alert_that_has_cleared(app):
+    past(app, 9, alertname="Flaps")
+    where = "/alerts/9/silences"
+    assert re.search(r'value="alertname" checked', app.web.get(where).text)
+    ends = (NOW + dt.timedelta(days=2)).strftime("%Y-%m-%dT%H:%M")
+    assert app.web.post(where, data={"label": "alertname", "ends": ends}).status_code == 303
+    assert app.web.get("/api/v1/silences").json()["items"][0]["comment"] == "Silenced from Klaxon"
+
+
+def test_a_page_time_is_in_the_apps_time_zone(app, am):
+    one = am.fire("A", "warning")
+    summer = dt.datetime(NOW.year + (NOW.month > 5), 7, 1, 12)
+    data = {"label": "alertname", "ends": f"{summer:%Y-%m-%dT%H:%M}"}
+    assert app.web.post(f"/alerts/{one}/silences", data=data).status_code == 303
+    assert next(iter(am.silences.values()))["endsAt"] == f"{summer:%Y-%m-%d}T11:00:00Z"
+
+
+@pytest.mark.parametrize(
+    "asked",
+    [
+        {"labels": []},
+        {"labels": ["nope"]},
+        {"ends_at": (NOW - dt.timedelta(minutes=1)).isoformat()},
+        {"ends_at": (NOW + dt.timedelta(days=400)).isoformat()},
+        {"ends_at": "2026-01-01T00:00:00"},
+    ],
+)
+def test_a_silence_that_covers_nothing_or_never_ends_is_refused(app, am, asked):
+    one = am.fire("A", "warning")
+    ends = (NOW + dt.timedelta(hours=1)).isoformat()
+    body = {"labels": ["alertname"], "ends_at": ends, **asked}
+    assert app.web.post(f"/api/v1/alerts/{one}/silences", json=body).status_code == 422
+    page = app.web.post(f"/alerts/{one}/silences", data={"why": "kept <b>", "ends": "soon"})
+    assert page.status_code == 422 and "kept &lt;b&gt;" in page.text and not am.silences
+
+
 def test_every_silence_is_listed_and_any_can_be_ended(app, am):
     for device in ("a", "b"):
         am.fire("Off", "critical", device=device)
@@ -168,6 +230,7 @@ def test_another_sites_page_cannot_silence_or_forge(app, am):
     evil = {"Origin": "https://evil.example"}
     for path, body in (
         (f"/api/v1/alerts/{one}/silence", {"hours": 4}),
+        (f"/api/v1/alerts/{one}/silences", {"labels": ["alertname"], "ends_at": z(NOW)}),
         ("/silences/1/end", None),
         ("/hooks/alertmanager", group(told("firing", one, alertname="A"))),
     ):
