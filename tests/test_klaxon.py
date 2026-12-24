@@ -11,6 +11,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
+from fieldkit import net
 from klaxon import board, store, words
 
 from .estate import NOW, example, group, told, z
@@ -104,6 +105,31 @@ def test_alerts_are_silenced_by_the_labels_they_share(app, am):
     # it covers more than this alert, so its page does not end it
     assert app.web.get(f"/api/v1/alerts/{one}").json()["silence"]["ours"] is False
     assert app.web.delete(f"/api/v1/alerts/{one}/silence").status_code == 409 and am.silences
+
+
+def test_a_silence_asked_for_again_is_made_once(app, am, monkeypatch):
+    one = am.fire("Off", "critical", device="a")
+    other = am.silences[am.hush("Sam", "wider", alertname="Off")]
+    other["matchers"][0]["isRegex"] = True
+    ends = NOW + dt.timedelta(hours=24)
+    whole = am.request
+
+    def lost(method, url, **more):
+        got = whole(method, url, **more)
+        if method == "POST":
+            raise net.GaveUp("POST request gave up (TimeoutError)")
+        return got
+
+    def ask(**more):
+        body = {"labels": ["alertname"], "ends_at": ends.isoformat(), **more}
+        return app.web.post(f"/api/v1/alerts/{one}/silences", json=body).status_code
+
+    monkeypatch.setattr(board.alertmanager.net, "request", lost)
+    assert ask() == 502 and len(am.silences) == 2
+    monkeypatch.setattr(board.alertmanager.net, "request", whole)
+    assert ask() == 200 and len(am.silences) == 2
+    assert ask(labels=["alertname", "device"]) == 200 and len(am.silences) == 3
+    assert ask(ends_at=(ends + dt.timedelta(hours=1)).isoformat()) == 200 and len(am.silences) == 4
 
 
 def test_a_silence_made_here_and_widened_elsewhere_is_not_ended_from_the_page(app, am):

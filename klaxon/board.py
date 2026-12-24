@@ -21,6 +21,7 @@ from .config import Settings
 log = logging.getLogger(__name__)
 UNREAD = "Alertmanager did not answer, so what is firing now is not known."
 LONGEST = dt.timedelta(days=365)  # a mistyped year must not hide an alert for good
+_SILENCING = threading.Lock()
 UNREAD_SILENCES = "Alertmanager did not answer, so what is silenced now is not known."
 
 
@@ -237,7 +238,14 @@ def silence_by(  # pylint: disable=too-many-arguments,too-many-positional-argume
         raise api.Problem(422, "Choose an end time within the next year")
     chosen = {name: labels[name] for name in names}
     comment = why.strip() or "Silenced from Klaxon"
-    _write(lambda: alertmanager.silence_labels(s.alertmanager, chosen, ends, comment))
+
+    def make() -> None:
+        # sent again after a lost answer: a twin would go on hiding alerts once the first is ended
+        with _SILENCING:
+            if not alertmanager.silenced(s.alertmanager, chosen, ends):
+                alertmanager.silence_labels(s.alertmanager, chosen, ends, comment)
+
+    _write(make)
 
 
 def end_silence(db: DB, s: Settings, fingerprint: str) -> dict[str, Any]:
