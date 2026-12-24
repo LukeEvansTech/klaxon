@@ -80,5 +80,17 @@ def silence_labels(base: str, labels: dict[str, str], ends: dt.datetime, comment
     )
 
 
+def silenced(base: str, labels: dict[str, str], ends: dt.datetime) -> bool:
+    """Whether a silence on exactly ``labels`` until ``ends`` is on already."""
+    asked = {(name, value, False, True) for name, value in labels.items()}
+    return any(
+        s["status"]["state"] == "active"
+        and stamp(s["endsAt"]) == stamp(ends)
+        and asked
+        == {(m["name"], m["value"], m["isRegex"], m.get("isEqual", True)) for m in s["matchers"]}
+        for s in silences(base)
+    )
+
+
 def end_silence(base: str, silence_id: str) -> None:
     net.request("DELETE", f"{base}/api/v2/silence/{silence_id}", retry=RETRY)
