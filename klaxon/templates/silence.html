@@ -1,0 +1,16 @@
+{% extends "fieldkit_base.html" %} {% import "fieldkit_page.html" as p %}
+{% block title %}Silence by label{% endblock %}
+{% block main %}
+{{ p.page_head("Silence by label", level=1, crumbs=[("Now", "/"), (a.name, "/alerts/" ~ a.id), ("Silence by label", "")], wrap=true) }}
+{% if error %}{{ p.notices([("bad", error)]) }}{% endif %}
+<form class="panel pad stack" method="post" action="/alerts/{{ a.id }}/silences">
+  <fieldset class="field">
+    <legend>Silence every alert that has all of these</legend>
+    {% for l in a.labels %}{{ p.check("label", l.name ~ " = " ~ l.value, on=l.name in names, value=l.name) }}{% endfor %}
+  </fieldset>
+  <p class="muted">Alerts that have not fired yet are covered too. The rule alone is <b>alertname</b>.</p>
+  {{ p.text("ends", "Until", ends, type="datetime-local", required=true) }}
+  {{ p.text("why", "Reason", why, maxlength=200, placeholder="Optional") }}
+  <div class="row">{{ p.button("Silence alerts", "primary") }}<a class="btn" href="/alerts/{{ a.id }}">Cancel</a></div>
+</form>
+{% endblock %}

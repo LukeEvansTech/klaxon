@@ -180,7 +180,8 @@ def example(am: Alertmanager) -> dict[str, str]:
         notes={"summary": "A firmware update is waiting."},
         device="switch-04",
     )
-    am.hush("Klaxon", "Silenced for 1 day from Klaxon", hours=22, device="switch-04")
+    alone = {"alertname": "UpdateWaiting", "severity": "warning", "device": "switch-04"}
+    am.hush("Klaxon", "Silenced for 1 day from Klaxon", hours=22, **alone)
     am.fire(
         "RegistryLimitNear",
         "info",

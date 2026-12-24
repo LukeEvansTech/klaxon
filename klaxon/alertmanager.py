@@ -56,19 +56,25 @@ def silence(base: str, a: dict[str, Any], held: list[dict[str, Any]], hours: int
         if labels.items() <= other["labels"].items()
         for name in other["labels"].keys() - labels.keys()
     }
-    start = dt.datetime.now(dt.timezone.utc)
+    ends = dt.datetime.now(dt.timezone.utc) + dt.timedelta(hours=hours)
+    comment = f"Silenced for {HOURS[hours]} from Klaxon"
+    silence_labels(base, {**labels, **dict.fromkeys(also, "")}, ends, comment)
+
+
+def silence_labels(base: str, labels: dict[str, str], ends: dt.datetime, comment: str) -> None:
+    """Silence every alert that has all of ``labels``, now or later."""
     net.request(
         "POST",
         f"{base}/api/v2/silences",
         json_body={
             "matchers": [
                 {"name": k, "value": v, "isRegex": False, "isEqual": True}
-                for k, v in sorted({**labels, **dict.fromkeys(also, "")}.items())
+                for k, v in sorted(labels.items())
             ],
-            "startsAt": stamp(start),
-            "endsAt": stamp(start + dt.timedelta(hours=hours)),
+            "startsAt": now(),
+            "endsAt": stamp(ends),
             "createdBy": BY,
-            "comment": f"Silenced for {HOURS[hours]} from Klaxon",
+            "comment": comment,
         },
         retry=RETRY,
     )

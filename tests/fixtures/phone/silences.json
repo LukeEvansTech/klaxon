@@ -3,7 +3,7 @@
   "items": [
     {
       "id": "00000002",
-      "matchers": "device = switch-04",
+      "matchers": "alertname = UpdateWaiting, severity = warning, device = switch-04",
       "by": "Klaxon",
       "comment": "Silenced for 1 day from Klaxon",
       "started": true,
