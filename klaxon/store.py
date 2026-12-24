@@ -5,9 +5,11 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import sqlite3
 import threading
 from typing import Any
 
+from fieldkit import find
 from fieldkit.db import DB
 
 from . import alertmanager, words
@@ -27,6 +29,23 @@ CREATE TABLE IF NOT EXISTS firings (
     PRIMARY KEY (fingerprint, started)
 );
 CREATE INDEX IF NOT EXISTS firings_started ON firings (started DESC);
+CREATE INDEX IF NOT EXISTS firings_ended ON firings (ended DESC, started DESC, fingerprint)
+    WHERE ended IS NOT NULL;
+CREATE VIRTUAL TABLE IF NOT EXISTS firings_words
+    USING fts5(search, content='firings', tokenize='trigram');
+CREATE TRIGGER IF NOT EXISTS firings_added AFTER INSERT ON firings BEGIN
+    INSERT INTO firings_words (rowid, search) VALUES (new.rowid, new.search);
+END;
+CREATE TRIGGER IF NOT EXISTS firings_dropped AFTER DELETE ON firings BEGIN
+    INSERT INTO firings_words (firings_words, rowid, search)
+        VALUES ('delete', old.rowid, old.search);
+END;
+CREATE TRIGGER IF NOT EXISTS firings_reworded AFTER UPDATE OF search ON firings
+WHEN old.search <> new.search BEGIN
+    INSERT INTO firings_words (firings_words, rowid, search)
+        VALUES ('delete', old.rowid, old.search);
+    INSERT INTO firings_words (rowid, search) VALUES (new.rowid, new.search);
+END;
 """
 PER_PAGE = 50
 # An Alertmanager that restarts knows nothing until Prometheus next tells it, about a minute.
@@ -34,6 +53,19 @@ GONE_AFTER = dt.timedelta(minutes=3)
 GAP = dt.timedelta(seconds=90)  # between two reads of one unbroken run; config keeps reads closer
 KEEP = dt.timedelta(days=365)
 _RECORDING = threading.Lock()
+NOISIEST = 20
+
+
+def migrate(c: sqlite3.Connection) -> None:
+    """Make the search index when it does not match the table: a copied database may have other row
+    numbers, and one from before 0.5 has no index and words not folded. Otherwise nothing is
+    written, so a full disk does not stop the start."""
+    try:
+        c.execute("INSERT INTO firings_words (firings_words, rank) VALUES ('integrity-check', 1)")
+    except sqlite3.DatabaseError:
+        c.execute("INSERT INTO firings_words (firings_words) VALUES ('rebuild')")
+    c.create_function("fold", 1, find.fold, deterministic=True)
+    c.execute("UPDATE firings SET search = fold(search) WHERE search <> fold(search)")
 
 
 def record(db: DB, alerts: list[dict[str, Any]], now: str) -> None:
@@ -60,9 +92,8 @@ def _record(db: DB, alerts: list[dict[str, Any]], now: str) -> None:
             labels, started = a["labels"], alertmanager.stamp(a["startsAt"])
             # two Prometheus servers can disagree on the start, and Alertmanager keeps the earliest
             c.execute(
-                "UPDATE OR REPLACE firings SET started = ?1"
-                " WHERE fingerprint = ?2 AND ended IS NULL AND started > ?1",
-                (started, a["fingerprint"]),
+                "DELETE FROM firings WHERE fingerprint = ? AND ended IS NULL AND started > ?",
+                (a["fingerprint"], started),
             )
             c.execute(
                 "INSERT INTO firings"
@@ -78,7 +109,7 @@ def _record(db: DB, alerts: list[dict[str, Any]], now: str) -> None:
                     words.which(labels),
                     json.dumps(labels),
                     json.dumps(a["annotations"]),
-                    " ".join([*labels.values(), *a["annotations"].values()]),
+                    find.fold(" ".join([*labels.values(), *a["annotations"].values()])),
                     a.get("generatorURL", ""),
                 ),
             )
@@ -113,16 +144,35 @@ def latest(db: DB, fingerprint: str) -> dict[str, Any] | None:
 
 def ended(db: DB, q: str, page: int) -> tuple[list[dict[str, Any]], int]:
     """One page of what has cleared, the last to clear first, and how many match in all."""
-    where = "ended IS NOT NULL AND found(?, search)"
-    total = db.one(f"SELECT COUNT(*) AS n FROM firings WHERE {where}", q)["n"]  # nosec B608
+    where = "ended IS NOT NULL"
+    args: list[Any] = []
+    if asked := find.fold(q).split():
+        where += " AND found(?, search)"
+        args.append(q)
+        # The index holds three letters in a row, so a shorter word narrows nothing by itself.
+        if long := [w for w in asked if len(w) > 2 and w.isprintable()]:
+            where += " AND rowid IN (SELECT rowid FROM firings_words WHERE firings_words MATCH ?)"
+            args.append(" ".join('"' + w.replace('"', '""') + '"' for w in long))
+    total = db.one(f"SELECT COUNT(*) AS n FROM firings WHERE {where}", *args)["n"]  # nosec B608
     rows = db.all(
-        f"SELECT * FROM firings WHERE {where}"  # nosec B608 - a constant
+        f"SELECT * FROM firings WHERE {where}"  # nosec B608 - constants
         " ORDER BY ended DESC, started DESC, fingerprint LIMIT ? OFFSET ?",
-        q,
+        *args,
         PER_PAGE,
         (page - 1) * PER_PAGE,
     )
     return [_whole(r) for r in rows], total
+
+
+def noisiest(db: DB) -> list[dict[str, Any]]:
+    """The rules that fired most often in all that is kept, with how long they fired in all."""
+    rows = db.all(
+        "SELECT name, COUNT(*) AS fired, MAX(started) AS last_at,"
+        " SUM(unixepoch(COALESCE(ended, seen)) - unixepoch(started)) AS seconds"
+        " FROM firings GROUP BY name ORDER BY fired DESC, seconds DESC, name LIMIT ?",
+        NOISIEST,
+    )
+    return [dict(r) for r in rows]
 
 
 def _whole(row: Any) -> dict[str, Any]:

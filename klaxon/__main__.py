@@ -17,7 +17,7 @@ from .web import create_app
 def main() -> None:
     logs.setup()
     s = config.load()
-    db = DB(s.common.db_path, store.SCHEMA)
+    db = DB(s.common.db_path, store.SCHEMA, store.migrate)
     if sys.argv[1:] == ["push-test"]:
         print(push.report(push.test(db, s.common)))
         return

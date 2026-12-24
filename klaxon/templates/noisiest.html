@@ -1,0 +1,20 @@
+{% extends "fieldkit_base.html" %} {% import "fieldkit_page.html" as p %}
+{% block title %}Noisiest{% endblock %}
+{% block main %}
+{{ p.page_head("Noisiest", level=1, note="The rules that fired most often in the history, which goes back a year at most.") }}
+{% if rules %}
+<div class="panel">
+  {% for r in rules %}
+  <div class="item">
+    <div>
+      <b><a href="{{ fk.href("/history", {"q": r.name}) }}">{{ r.name }}</a></b>
+      <small class="row">
+        <span>Fired {{ p.count(r.fired, "time") }}, {{ r.lasted }} in all</span>
+        <span>Last {{ p.when(r.last_at, relative=true) }}</span>
+      </small>
+    </div>
+  </div>
+  {% endfor %}
+</div>
+{% else %}{{ p.empty("Nothing has fired yet", "A rule shows here once one of its alerts has fired.") }}{% endif %}
+{% endblock %}

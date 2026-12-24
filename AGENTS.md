@@ -9,6 +9,8 @@ this file holds what the code does not say.
   `fieldkit`; change them there, not here.
 - It differs from the other fieldkit apps: it has no runs. What stands in for them is the last good
   read, `klaxon_last_success_timestamp_seconds`.
+- `firings.search` holds folded text (`fieldkit.find.fold`) and triggers keep `firings_words`, its
+  trigram index, in step. `store.migrate` makes the index when the two differ.
 - Deployed on the talos-cluster (`kubernetes/apps/custom/klaxon`). The cluster runs the image of a
   `v*` tag: a merge to `main` deploys nothing until a tag is pushed and the pin is bumped.
 - Before pushing: `python -m pytest -q`, then black, isort, flake8, pylint, ruff and mypy with the

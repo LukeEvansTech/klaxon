@@ -242,6 +242,77 @@ def test_the_history_is_searched_by_what_it_says(app, am):
     assert found == {"cafe dark": 1, "gone": 1, "summary": 0}
 
 
+def past(app, number, hours=1, **words):
+    """One alert that fired ``number`` hours ago and has cleared."""
+    began = NOW - dt.timedelta(hours=number)
+    over = (began + dt.timedelta(hours=hours)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    labels = {"alertname": "Down", **words}
+    one = {"fingerprint": f"{number:x}", "startsAt": z(began), "labels": labels, "annotations": {}}
+    store.record(app.db, [one], over)
+    store.clear(app.db, one["fingerprint"], over)
+
+
+def test_the_search_index_keeps_up_and_asks_only_for_what_matches(app, am):
+    for number, name in ((90, "Größe one"), (80, 'say "two"'), (70, "x9 three")):
+        past(app, number, name=name)
+    want = {
+        "GROSSE": 0,
+        "größe one": 1,
+        '"two"': 1,
+        "x9": 1,
+        "x9 hree": 1,
+        "three two": 0,
+        "\0ab": 0,
+    }
+    assert {q: store.ended(app.db, q, 1)[1] for q in want} == want
+    am.fire("Moved", "warning", hours=1, name="before")
+    read(app, am, 0)
+    am.held[-1]["startsAt"] = z(NOW - dt.timedelta(hours=2))  # its row is replaced
+    am.held[-1]["annotations"] = {"summary": "after"}
+    read(app, am, 1)
+    app.db.run("DELETE FROM firings WHERE fingerprint = '5a'")
+    app.db.run("INSERT INTO firings_words (firings_words, rank) VALUES ('integrity-check', 1)")
+    assert store.ended(app.db, "größe", 1)[1] == 0
+    plan = app.db.all(
+        "EXPLAIN QUERY PLAN SELECT * FROM firings WHERE ended IS NOT NULL AND rowid IN"
+        " (SELECT rowid FROM firings_words WHERE firings_words MATCH 'two')"
+    )
+    assert not any(r["detail"].startswith("SCAN firings ") for r in plan)
+
+
+def test_a_database_from_before_the_index_is_searched_whole(app):
+    past(app, 9, name="Café")
+    with app.db.tx() as c:
+        for kind, name in c.execute(
+            "SELECT type, name FROM sqlite_master WHERE type = 'trigger' OR name = 'firings_words'"
+        ).fetchall():
+            c.execute(f"DROP {kind} {name}")
+        c.execute("UPDATE firings SET search = 'Down Café'")
+    again = store.DB(app.db.path, store.SCHEMA, store.migrate)
+    assert store.ended(again, "cafe", 1)[1] == 1
+    asked = []
+    with again.tx() as c:  # one that is in step is left alone: a full disk must not stop a start
+        c.set_trace_callback(asked.append)
+        store.migrate(c)
+    assert not any("rebuild" in sql for sql in asked)
+
+
+def test_the_noisiest_rules_come_first_with_how_long_they_fired(app, am):
+    for number in (30, 20, 10):
+        past(app, number, hours=2)
+    past(app, 40, hours=9, alertname="Slow & steady")
+    am.held.clear()  # the Watchdog never reaches the history
+    am.fire("Slow & steady", "warning", hours=5)
+    read(app, am, 0)
+    got = app.web.get("/api/v1/noisiest").json()["items"]
+    assert [(r["name"], r["fired"], r["lasted"]) for r in got] == [
+        ("Down", 3, "6 h"),
+        ("Slow & steady", 2, "14 h"),
+    ]
+    page = app.web.get("/noisiest").text
+    assert "Fired 3 times" in page and "/history?q=Slow+%26+steady" in page
+
+
 def test_a_failed_read_ends_nothing(app, am):
     am.fire("Still", "warning")
     app.now()
@@ -373,7 +444,8 @@ def frozen(got):
     return json.loads(re.sub(r"\d{4}-\d\d-\d\dT[\d:]{8}Z", moved, json.dumps(got)))
 
 
-def test_the_phones_fixtures_are_real_answers(app, am, request):
+def test_the_phones_fixtures_are_real_answers(app, am, request, monkeypatch):
+    monkeypatch.setattr(board.alertmanager, "now", lambda: board.alertmanager.stamp(NOW))
     ids = example(am)
     for hours, name, which in ((6, "HostDown", "press-01"), (30, "DiskSlow", "vault-01")):
         over = (NOW - dt.timedelta(hours=hours - 1)).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -394,6 +466,7 @@ def test_the_phones_fixtures_are_real_answers(app, am, request):
     for file, path in (
         ("now", "now"),
         ("history", "history"),
+        ("noisiest", "noisiest"),
         ("alert", f"alerts/{ids['backup']}"),
         ("silenced", f"alerts/{ids['ours']}"),
         ("elsewhere", f"alerts/{ids['silenced']}"),

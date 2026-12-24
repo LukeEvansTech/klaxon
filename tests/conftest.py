@@ -26,7 +26,7 @@ def app(tmp_path, monkeypatch, am):  # pylint: disable=unused-argument
     }.items():
         monkeypatch.setenv(key, value)
     s = config.load()
-    db = DB(s.common.db_path, store.SCHEMA)
+    db = DB(s.common.db_path, store.SCHEMA, store.migrate)
     web = TestClient(create_app(s, db), follow_redirects=False)
     sent = []
 

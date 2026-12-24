@@ -1,0 +1,58 @@
+{
+  "items": [
+    {
+      "name": "DeviceOffline",
+      "fired": 2,
+      "lasted": "34 h",
+      "last_at": "2026-01-02T04:00:00Z"
+    },
+    {
+      "name": "BatteryLow",
+      "fired": 1,
+      "lasted": "80 h",
+      "last_at": "2025-12-30T01:00:00Z"
+    },
+    {
+      "name": "CertificateExpiring",
+      "fired": 1,
+      "lasted": "52 h",
+      "last_at": "2025-12-31T05:00:00Z"
+    },
+    {
+      "name": "UpdateWaiting",
+      "fired": 1,
+      "lasted": "20 h",
+      "last_at": "2026-01-01T13:00:00Z"
+    },
+    {
+      "name": "TunnelDown",
+      "fired": 1,
+      "lasted": "3 h",
+      "last_at": "2026-01-02T06:00:00Z"
+    },
+    {
+      "name": "DiskSlow",
+      "fired": 1,
+      "lasted": "1 h",
+      "last_at": "2026-01-01T03:00:00Z"
+    },
+    {
+      "name": "HostDown",
+      "fired": 1,
+      "lasted": "1 h",
+      "last_at": "2026-01-02T03:00:00Z"
+    },
+    {
+      "name": "RegistryLimitNear",
+      "fired": 1,
+      "lasted": "1 h",
+      "last_at": "2026-01-02T08:00:00Z"
+    },
+    {
+      "name": "BackupTargetFull",
+      "fired": 1,
+      "lasted": "36 min",
+      "last_at": "2026-01-02T08:24:00Z"
+    }
+  ]
+}
