@@ -6,6 +6,8 @@ import html
 import json
 import re
 import sqlite3
+import threading
+from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
@@ -183,6 +185,26 @@ def test_time_nobody_was_reading_ends_nothing(app, am, back):
     assert store.ended(app.db, "", 1)[1] == 0
     reads(app, am, back + 3, back + 4)
     assert store.ended(app.db, "", 1)[1] == 1
+
+
+def test_two_reads_at_once_after_an_outage_end_nothing(app, am, monkeypatch):
+    one = am.fire("Still", "critical", hours=2)
+    read(app, am, 0)
+    am.clear(one)  # an Alertmanager just restarted
+    whole, other = app.db.tx, threading.Thread(target=read, args=(app, am, 60))
+
+    @contextmanager
+    def tx():
+        with whole() as c:
+            yield c
+        if other.ident is None:  # the page's read lands in the loop's first gap, if it leaves one
+            other.start()
+            other.join(1)
+
+    monkeypatch.setattr(app.db, "tx", tx)
+    read(app, am, 60)
+    other.join()
+    assert store.ended(app.db, "", 1)[1] == 0
 
 
 def test_a_start_that_moves_earlier_is_the_same_firing(app, am):
