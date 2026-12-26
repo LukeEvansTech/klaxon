@@ -5,7 +5,8 @@
 {{ p.page_head("Alert", level=1, crumbs=[("Now", "/"), ("Alert", "")]) }}
 {{ p.error("This alert could not be shown", failed, "Open Now", "/") }}
 {% else %}
-{{ p.page_head(a.name, level=1, sub=a.which, crumbs=[("Now", "/"), (a.name, "")], wrap=true) }}
+{% set back = ("History", "/history") if nav == "history" else ("Now", "/") %}
+{{ p.page_head(a.name, level=1, sub=a.which, crumbs=[back, (a.name, "")], wrap=true) }}
 <section class="panel pad stack">
   {% if a.text %}<p>{{ a.text }}</p>{% endif %}
   {% if a.summary and a.summary != a.text %}<p class="muted">{{ a.summary }}</p>{% endif %}
@@ -22,6 +23,7 @@
     {% endif %}
   </dl>
   <div class="row">
+    {% if nav != "history" %}
     {% if a.silence and a.silence.ours %}
     <form method="post" action="/alerts/{{ a.id }}/silence/end">{{ p.button("End silence", "primary") }}</form>
     {% elif a.silence %}
@@ -35,6 +37,7 @@
     {% endfor %}
     {% endif %}
     <a class="btn" href="/alerts/{{ a.id }}/silences">Silence by label</a>
+    {% endif %}
     {% if a.link %}<a class="btn" href="{{ fk.href(a.link.url) }}">Open {{ a.link.name }}</a>{% endif %}
     {% if a.runbook_url %}<a class="btn" href="{{ fk.href(a.runbook_url) }}">Open runbook</a>{% endif %}
     {% if a.source_url %}<a class="btn" href="{{ fk.href(a.source_url) }}">Open query</a>{% endif %}

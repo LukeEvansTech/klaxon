@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import json
 import logging
 from pathlib import Path
 from typing import Any
@@ -67,6 +68,13 @@ def create_app(s: Settings, db: DB, start_reading: bool = False) -> FastAPI:
         return show(
             request, "history.html", "history", alerts=[board.past(r) for r in rows], pg=pg, q=q
         )
+
+    @app.get("/history/{number}", response_class=HTMLResponse)
+    def occurrence(request: Request, started: str, number: str = Fingerprint):
+        row = store.occurrence(db, number, started)
+        if row is None:
+            raise pages.not_found("This firing is no longer in History", "Open History", "/history")
+        return show(request, "alert.html", "history", a=board.past(row))
 
     @app.get("/noisiest", response_class=HTMLResponse)
     def noisiest(request: Request):
@@ -140,13 +148,38 @@ def create_app(s: Settings, db: DB, start_reading: bool = False) -> FastAPI:
         label: list[str] = Form([]),
         ends: str = Form(""),
         why: str = Form("", max_length=200),
+        step: str = Form("review"),
+        expected: str = Form(""),
     ):
+        if step == "edit":
+            return label_form(request, number, names=label, ends=ends, why=why)
         try:
             try:
                 at = dt.datetime.fromisoformat(ends).replace(tzinfo=ZoneInfo(c.timezone))
             except ValueError as e:
                 raise api.Problem(422, "Choose when it ends") from e
-            board.silence_by(db, s, number, label, at, why)
+            if step != "confirm":
+                a = board.one(db, s, number)
+                chosen = board.selected(a, label, at)
+                return show(
+                    request,
+                    "silence.html",
+                    "now",
+                    a=a,
+                    chosen=chosen,
+                    ends=ends,
+                    until=at.strftime("%d %b %Y, %H:%M %Z"),
+                    why=why,
+                    expected=json.dumps(chosen),
+                    rule_only=set(chosen) == {"alertname"},
+                )
+            try:
+                shown = json.loads(expected)
+            except ValueError as e:
+                raise api.Problem(422, "Review the selection again") from e
+            if not isinstance(shown, dict):
+                raise api.Problem(422, "Review the selection again")
+            board.silence_by(db, s, number, label, at, why, expected=shown)
         except api.Problem as e:
             return label_form(request, number, e.status, e.error, names=label, ends=ends, why=why)
         return RedirectResponse("/silences", 303)
@@ -179,8 +212,9 @@ def create_app(s: Settings, db: DB, start_reading: bool = False) -> FastAPI:
         labels: list[str] = Body(),
         ends_at: AwareDatetime = Body(),
         comment: str = Body("", max_length=200),
+        expected: dict[str, str] | None = Body(None),
     ) -> dict[str, str]:
-        board.silence_by(db, s, number, labels, ends_at, comment)
+        board.silence_by(db, s, number, labels, ends_at, comment, expected=expected)
         # no list: a read that failed here would pass for a silence not made, and be sent again
         return {"result": "silenced"}
 

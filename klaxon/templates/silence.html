@@ -4,6 +4,23 @@
 {{ p.page_head("Silence by label", level=1, crumbs=[("Now", "/"), (a.name, "/alerts/" ~ a.id), ("Silence by label", "")], wrap=true) }}
 {% if error %}{{ p.notices([("bad", error)]) }}{% endif %}
 <form class="panel pad stack" method="post" action="/alerts/{{ a.id }}/silences">
+  {% if chosen %}
+  <h2>Review silence</h2>
+  <p>{% if rule_only %}Every device reporting this rule will be silenced.{% else %}Every alert matching all these labels will be silenced.{% endif %} This includes future alerts.</p>
+  <dl class="facts">
+    {% for name, value in chosen.items() %}<dt>{{ name }}</dt><dd>{{ value }}</dd>{% endfor %}
+    <dt>Until</dt><dd>{{ until }}</dd>
+    {% if why %}<dt>Reason</dt><dd>{{ why }}</dd>{% endif %}
+  </dl>
+  {% for name in chosen %}<input type="hidden" name="label" value="{{ name }}">{% endfor %}
+  <input type="hidden" name="expected" value="{{ expected }}">
+  <input type="hidden" name="ends" value="{{ ends }}">
+  <input type="hidden" name="why" value="{{ why }}">
+  <div class="row">
+    <button class="btn" type="submit" name="step" value="edit">Edit selection</button>
+    <button class="btn primary" type="submit" name="step" value="confirm">{{ "Silence this rule everywhere" if rule_only else "Silence matching alerts" }}</button>
+  </div>
+  {% else %}
   <fieldset class="field">
     <legend>Silence every alert that has all of these</legend>
     {% for l in a.labels %}{{ p.check("label", l.name ~ " = " ~ l.value, on=l.name in names, value=l.name) }}{% endfor %}
@@ -11,6 +28,7 @@
   <p class="muted">Alerts that have not fired yet are covered too. The rule alone is <b>alertname</b>.</p>
   {{ p.text("ends", "Until", ends, type="datetime-local", required=true) }}
   {{ p.text("why", "Reason", why, maxlength=200, placeholder="Optional") }}
-  <div class="row">{{ p.button("Silence alerts", "primary") }}<a class="btn" href="/alerts/{{ a.id }}">Cancel</a></div>
+  <div class="row">{{ p.button("Review silence", "primary") }}<a class="btn" href="/alerts/{{ a.id }}">Cancel</a></div>
+  {% endif %}
 </form>
 {% endblock %}
