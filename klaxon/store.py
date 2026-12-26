@@ -64,7 +64,7 @@ def migrate(c: sqlite3.Connection) -> None:
         c.execute("INSERT INTO firings_words (firings_words, rank) VALUES ('integrity-check', 1)")
     except sqlite3.DatabaseError:
         c.execute("INSERT INTO firings_words (firings_words) VALUES ('rebuild')")
-    c.create_function("fold", 1, find.fold, deterministic=True)
+    # fold comes with each of the DB's connections; set again here, SQLite may refuse it as in use
     c.execute("UPDATE firings SET search = fold(search) WHERE search <> fold(search)")
 
 

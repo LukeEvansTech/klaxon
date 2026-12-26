@@ -32,14 +32,17 @@ A push message says what was wrong when it was sent. Klaxon shows what still is.
   replaces the alert that said it fired.
 - A notification that reached no phone is answered 503, so Alertmanager tries again and counts the
   failure in its own metrics.
+- A phone that has not opened the app for 90 days (`APNS_KEEP_DAYS`) is dropped at the next send and
+  registers again when it is opened. `push-forget` removes one phone at once (see Run it).
 
 ## Run it
 
 ```sh
 pip install -r requirements.txt
-python scripts/demo.py 8099   # an invented Alertmanager, on http://127.0.0.1:8099
-python -m klaxon              # the real thing, on port 8080
-python -m klaxon push-test    # one test alert to every registered phone
+python scripts/demo.py 8099             # an invented Alertmanager, on http://127.0.0.1:8099
+python -m klaxon                        # the real thing, on port 8080
+python -m klaxon push-test              # one test alert to every registered phone
+python -m klaxon push-forget a1b2c3d4   # remove the one phone push-test shows as a1b2c3d4
 ```
 
 Point an Alertmanager receiver at it:
@@ -68,6 +71,7 @@ Klaxon answers only to the names it is told. For the address above, set
 | `KLAXON_TZ`                                                         | `Europe/London`         | The time zone of the times shown                          |
 | `KLAXON_SIGN_OUT_URL`                                               |                         | Adds a Sign out link                                      |
 | `APNS_KEY_ID`, `APNS_TEAM_ID`, `APNS_PRIVATE_KEY_B64`, `APNS_TOPIC` |                         | Apple's push key and the app's bundle ID; all four or off |
+| `APNS_KEEP_DAYS`                                                    | `90`                    | Days a phone is kept without being opened; `0`: always    |
 
 With neither `KLAXON_PUBLIC_URL` nor `KLAXON_ALLOWED_HOSTS` set, Klaxon answers only to `localhost`,
 `127.0.0.1` and `::1`. Set one of them to open it under another name or address. `/health` and

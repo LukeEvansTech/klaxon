@@ -1,5 +1,6 @@
 """python -m klaxon: the pages on :8080, and the history's reader beside them.
-python -m klaxon push-test: one fixed alert to every registered phone."""
+python -m klaxon push-test: one fixed alert to every registered phone.
+python -m klaxon push-forget DEVICE: remove one, by the characters push-test shows."""
 
 from __future__ import annotations
 
@@ -21,6 +22,10 @@ def main() -> None:
     if sys.argv[1:] == ["push-test"]:
         print(push.report(push.test(db, s.common)))
         return
+    if sys.argv[1:2] == ["push-forget"]:
+        said = push.forget_device(db, " ".join(sys.argv[2:]))
+        print(said)
+        sys.exit(0 if said == "removed" else 1)
     port = int(os.environ.get("PORT", "8080"))
     # no access log: a phone registers at an address that holds its whole device token
     app = create_app(s, db, start_reading=True)
