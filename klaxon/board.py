@@ -224,11 +224,9 @@ def silence(db: DB, s: Settings, fingerprint: str, hours: int) -> dict[str, Any]
     return one(db, s, fingerprint)
 
 
-def silence_by(  # pylint: disable=too-many-arguments,too-many-positional-arguments
-    db: DB, s: Settings, fingerprint: str, names: list[str], ends: dt.datetime, why: str
-) -> None:
-    """Silence every alert that shares the named labels of this one, which may have cleared."""
-    labels = {i["name"]: i["value"] for i in one(db, s, fingerprint)["labels"]}
+def selected(alert: dict, names: list[str], ends: dt.datetime) -> dict[str, str]:
+    """The exact matchers a review shows and a confirmed silence sends."""
+    labels = {i["name"]: i["value"] for i in alert["labels"]}
     if not names:
         raise api.Problem(422, "Choose at least one label")
     if not all(labels.get(name) for name in names):
@@ -236,7 +234,23 @@ def silence_by(  # pylint: disable=too-many-arguments,too-many-positional-argume
     left = ends - dt.datetime.now(dt.timezone.utc)
     if not dt.timedelta() < left <= LONGEST:
         raise api.Problem(422, "Choose an end time within the next year")
-    chosen = {name: labels[name] for name in names}
+    return {name: labels[name] for name in names}
+
+
+def silence_by(  # pylint: disable=too-many-arguments,too-many-positional-arguments
+    db: DB,
+    s: Settings,
+    fingerprint: str,
+    names: list[str],
+    ends: dt.datetime,
+    why: str,
+    *,
+    expected: dict[str, str] | None = None,
+) -> None:
+    """Silence every alert that shares the named labels of this one, which may have cleared."""
+    chosen = selected(one(db, s, fingerprint), names, ends)
+    if expected is not None and expected != chosen:
+        raise api.Problem(409, "The labels changed. Review the selection again")
     comment = why.strip() or "Silenced from Klaxon"
 
     def make() -> None:

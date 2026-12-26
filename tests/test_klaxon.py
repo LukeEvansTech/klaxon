@@ -147,7 +147,12 @@ def test_a_rule_is_silenced_from_an_alert_that_has_cleared(app):
     where = "/alerts/9/silences"
     assert re.search(r'value="alertname" checked', app.web.get(where).text)
     ends = (NOW + dt.timedelta(days=2)).strftime("%Y-%m-%dT%H:%M")
-    assert app.web.post(where, data={"label": "alertname", "ends": ends}).status_code == 303
+    data = {"label": "alertname", "ends": ends}
+    review = app.web.post(where, data=data)
+    assert review.status_code == 200 and "Silence this rule everywhere" in review.text
+    assert not app.web.get("/api/v1/silences").json()["items"]
+    data.update(step="confirm", expected=json.dumps({"alertname": "Flaps"}))
+    assert app.web.post(where, data=data).status_code == 303
     assert app.web.get("/api/v1/silences").json()["items"][0]["comment"] == "Silenced from Klaxon"
 
 
@@ -155,7 +160,11 @@ def test_a_page_time_is_in_the_apps_time_zone(app, am):
     one = am.fire("A", "warning")
     summer = dt.datetime(NOW.year + (NOW.month > 5), 7, 1, 12)
     data = {"label": "alertname", "ends": f"{summer:%Y-%m-%dT%H:%M}"}
-    assert app.web.post(f"/alerts/{one}/silences", data=data).status_code == 303
+    path = f"/alerts/{one}/silences"
+    assert "12:00 BST" in app.web.post(path, data=data).text
+    assert not am.silences
+    data.update(step="confirm", expected=json.dumps({"alertname": "A"}))
+    assert app.web.post(path, data=data).status_code == 303
     assert next(iter(am.silences.values()))["endsAt"] == f"{summer:%Y-%m-%d}T11:00:00Z"
 
 
@@ -632,3 +641,71 @@ def test_the_phones_fixtures_are_real_answers(app, am, request, monkeypatch):
         if request.config.getoption("--write-fixtures"):
             kept.write_text(json.dumps(got, indent=2) + "\n")
         assert got == json.loads(kept.read_text()), f"{file}.json: rerun with --write-fixtures"
+
+
+def test_history_opens_each_cleared_occurrence_even_when_refiring_or_offline(app, am):
+    for hours in (18, 10):
+        one = am.fire("Repeated", "warning", hours=hours, notes={"summary": f"Event {hours}"})
+        app.now()
+        am.clear(one)
+        store.clear(app.db, one, z(NOW - dt.timedelta(hours=hours - 1)))
+    one = am.fire("Repeated", "warning", notes={"summary": "Live alert"})
+    assert "Live alert" in app.web.get(f"/alerts/{one}").text
+    am.down = True
+    listing = app.web.get("/history")
+    links = re.findall(r'href="(/history/[^"]+)"', listing.text)
+    assert len(set(links)) == 2
+    for link, hours in zip(links, (10, 18)):
+        page = app.web.get(link)
+        assert page.status_code == 200 and f"Event {hours}" in page.text
+        assert 'href="/history"' in page.text and "Live alert" not in page.text
+        assert f'href="/alerts/{one}">Open latest alert' in page.text
+        assert f'href="/alerts/{one}/silences">Silence by label' in page.text
+        assert f'action="/alerts/{one}/silence' not in page.text
+    am.down = False
+    assert "Live alert" in app.web.get(f"/alerts/{one}").text
+    assert "alertname" in app.web.get(f"/alerts/{one}/silences").text
+    assert "Event 18" in app.web.get(links[1]).text and not am.silences
+    app.db.run("DELETE FROM firings WHERE ended IS NOT NULL")
+    gone = app.web.get(links[0], headers={"accept": "text/html"})
+    assert gone.status_code == 404 and "no longer in History" in gone.text
+
+
+def test_review_shows_every_selected_value_and_back_keeps_the_reason(app, am):
+    one = am.fire("Off", "critical", device="a")
+    path = f"/alerts/{one}/silences"
+    data = {
+        "label": ["alertname", "device"],
+        "why": "work <later>",
+        "ends": (NOW + dt.timedelta(days=2)).strftime("%Y-%m-%dT%H:%M"),
+    }
+    review = app.web.post(path, data=data)
+    assert (
+        "Silence matching alerts" in review.text
+        and "Silence this rule everywhere" not in review.text
+    )
+    assert "<dt>device</dt><dd>a</dd>" in review.text and "future alerts" in review.text
+    edit = app.web.post(path, data={**data, "step": "edit"})
+    assert 'value="work &lt;later&gt;"' in edit.text and 'value="device" checked' in edit.text
+    assert not am.silences
+    data.update(step="confirm", expected=json.dumps({"alertname": "Off", "device": "other"}))
+    assert app.web.post(path, data=data).status_code == 409 and not am.silences
+    data["expected"] = json.dumps({"alertname": "Off", "device": "a"})
+    assert app.web.post(path, data=data).status_code == 303 and len(am.silences) == 1
+
+
+def test_phone_label_silence_must_match_the_reviewed_values(app, am):
+    one = am.fire("Off", "critical", device="a")
+    path = f"/api/v1/alerts/{one}/silences"
+    body = {
+        "labels": ["alertname", "device"],
+        "ends_at": z(NOW + dt.timedelta(hours=4)),
+        "expected": {"alertname": "Off", "device": "b"},
+    }
+    refused = app.web.post(path, json=body)
+    assert refused.status_code == 409 and "labels changed" in refused.text and not am.silences
+    body["expected"] = {"alertname": "Off", "device": "a"}
+    assert app.web.post(path, json=body).status_code == 200
+    assert len(am.silences) == 1
+    matchers = next(iter(am.silences.values()))["matchers"]
+    assert {m["name"]: m["value"] for m in matchers} == body["expected"]

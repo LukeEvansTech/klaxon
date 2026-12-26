@@ -4,7 +4,8 @@
   {% for a in alerts %}
   <div class="item">
     <div>
-      <b><a href="/alerts/{{ a.id }}">{{ a.name }}{% if a.which %}: {{ a.which }}{% endif %}</a></b>
+      {% set path = fk.href("/history/" ~ a.id, started=a.started_at) if a.ended_at else "/alerts/" ~ a.id %}
+      <b><a href="{{ path }}">{{ a.name }}{% if a.which %}: {{ a.which }}{% endif %}</a></b>
       {% if a.text %}<p>{{ a.text | truncate(240) }}</p>{% endif %}
       <small class="row">
         {% if a.ended_at %}

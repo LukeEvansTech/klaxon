@@ -142,6 +142,16 @@ def latest(db: DB, fingerprint: str) -> dict[str, Any] | None:
     return _whole(row) if row else None
 
 
+def occurrence(db: DB, fingerprint: str, started: str) -> dict[str, Any] | None:
+    """Exactly the cleared firing the person selected, even if the same rule fired again."""
+    row = db.one(
+        "SELECT * FROM firings WHERE fingerprint = ? AND started = ? AND ended IS NOT NULL",
+        fingerprint,
+        started,
+    )
+    return _whole(row) if row else None
+
+
 def ended(db: DB, q: str, page: int) -> tuple[list[dict[str, Any]], int]:
     """One page of what has cleared, the last to clear first, and how many match in all."""
     where = "ended IS NOT NULL"
