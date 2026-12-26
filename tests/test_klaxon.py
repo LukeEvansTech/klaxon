@@ -658,8 +658,14 @@ def test_history_opens_each_cleared_occurrence_even_when_refiring_or_offline(app
     for link, hours in zip(links, (10, 18)):
         page = app.web.get(link)
         assert page.status_code == 200 and f"Event {hours}" in page.text
-        assert 'href="/history"' in page.text and "Silence by label" not in page.text
-        assert "Live alert" not in page.text
+        assert 'href="/history"' in page.text and "Live alert" not in page.text
+        assert f'href="/alerts/{one}">Open latest alert' in page.text
+        assert f'href="/alerts/{one}/silences">Silence by label' in page.text
+        assert f'action="/alerts/{one}/silence' not in page.text
+    am.down = False
+    assert "Live alert" in app.web.get(f"/alerts/{one}").text
+    assert "alertname" in app.web.get(f"/alerts/{one}/silences").text
+    assert "Event 18" in app.web.get(links[1]).text and not am.silences
     app.db.run("DELETE FROM firings WHERE ended IS NOT NULL")
     gone = app.web.get(links[0], headers={"accept": "text/html"})
     assert gone.status_code == 404 and "no longer in History" in gone.text
@@ -686,3 +692,20 @@ def test_review_shows_every_selected_value_and_back_keeps_the_reason(app, am):
     assert app.web.post(path, data=data).status_code == 409 and not am.silences
     data["expected"] = json.dumps({"alertname": "Off", "device": "a"})
     assert app.web.post(path, data=data).status_code == 303 and len(am.silences) == 1
+
+
+def test_phone_label_silence_must_match_the_reviewed_values(app, am):
+    one = am.fire("Off", "critical", device="a")
+    path = f"/api/v1/alerts/{one}/silences"
+    body = {
+        "labels": ["alertname", "device"],
+        "ends_at": z(NOW + dt.timedelta(hours=4)),
+        "expected": {"alertname": "Off", "device": "b"},
+    }
+    refused = app.web.post(path, json=body)
+    assert refused.status_code == 409 and "labels changed" in refused.text and not am.silences
+    body["expected"] = {"alertname": "Off", "device": "a"}
+    assert app.web.post(path, json=body).status_code == 200
+    assert len(am.silences) == 1
+    matchers = next(iter(am.silences.values()))["matchers"]
+    assert {m["name"]: m["value"] for m in matchers} == body["expected"]
