@@ -11,8 +11,10 @@ from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
+from fastapi.testclient import TestClient
 from fieldkit import net
-from klaxon import board, store, words
+from klaxon import board, config, store, words
+from klaxon.web import create_app
 
 from .estate import NOW, example, group, told, z
 
@@ -559,6 +561,30 @@ def test_metrics_carry_the_last_good_read(app):
     assert abs(float(line.split()[1]) - dt.datetime.now().timestamp()) < 60
     assert app.web.put(f"/api/v1/devices/{'a' * 64}", json={"environment": "sandbox"}).is_success
     assert "fieldkit_phones_registered 1" in app.web.get("/metrics").text
+
+
+def test_with_no_host_configured_only_local_names_are_answered(app, monkeypatch, caplog):
+    monkeypatch.delenv("KLAXON_PUBLIC_URL")
+    monkeypatch.delenv("KLAXON_ALLOWED_HOSTS")
+    web = TestClient(create_app(config.load(), app.db))
+    assert "set KLAXON_ALLOWED_HOSTS): localhost only" in caplog.text
+
+    def status(path, host):
+        return web.get(path, headers={"Host": host}).status_code
+
+    for host in ("localhost:8080", "127.0.0.1:8080", "[::1]:8080"):
+        assert status("/api/v1/now", host) == 200
+    for host in ("klaxon:8080", "192.0.2.1:8080"):
+        assert status("/api/v1/now", host) == 400
+        assert status("/health", host) == status("/metrics", host) == 200
+
+
+def test_a_configured_host_is_answered_without_a_warning(app, monkeypatch, caplog):
+    monkeypatch.delenv("KLAXON_PUBLIC_URL")
+    monkeypatch.setenv("KLAXON_ALLOWED_HOSTS", "klaxon")
+    web = TestClient(create_app(config.load(), app.db))
+    assert "No allowed hosts" not in caplog.text
+    assert web.get("/api/v1/now", headers={"Host": "klaxon:8080"}).status_code == 200
 
 
 def frozen(got):
