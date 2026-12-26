@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import logging
 from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -18,6 +19,8 @@ from pydantic import AwareDatetime
 
 from . import board, store
 from .config import Settings
+
+log = logging.getLogger(__name__)
 
 HERE = Path(__file__).parent
 TABS = [
@@ -37,7 +40,8 @@ def create_app(s: Settings, db: DB, start_reading: bool = False) -> FastAPI:
     c = s.common
     design.mount(app)
     pages.register(tpl.env, "klaxon", TABS, tz=c.timezone)
-    guard.warn_if_open(s.hosts, setting="KLAXON_ALLOWED_HOSTS")
+    if not s.hosts:
+        log.warning("No allowed hosts are configured (set KLAXON_ALLOWED_HOSTS): localhost only")
     app.add_middleware(guard.HostGuard, hosts=s.hosts)
     ours = [Depends(guard.same_origin)]
 

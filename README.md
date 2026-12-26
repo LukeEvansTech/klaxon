@@ -52,6 +52,9 @@ receivers:
         send_resolved: true
 ```
 
+Klaxon answers only to the names it is told. For the address above, set
+`KLAXON_ALLOWED_HOSTS=klaxon`.
+
 ## Settings
 
 | Variable                                                            | Default                 | What it is                                                |
@@ -61,10 +64,14 @@ receivers:
 | `KLAXON_WATCHDOG`                                                   | `Watchdog`              | The alert that always fires                               |
 | `KLAXON_DATA`                                                       | `data`                  | The folder the database is kept in                        |
 | `KLAXON_PUBLIC_URL`                                                 |                         | The address people open                                   |
-| `KLAXON_ALLOWED_HOSTS`                                              |                         | More hostnames to answer to, such as the webhook's        |
+| `KLAXON_ALLOWED_HOSTS`                                              |                         | More hostnames to answer to. Neither set: localhost only  |
 | `KLAXON_TZ`                                                         | `Europe/London`         | The time zone of the times shown                          |
 | `KLAXON_SIGN_OUT_URL`                                               |                         | Adds a Sign out link                                      |
 | `APNS_KEY_ID`, `APNS_TEAM_ID`, `APNS_PRIVATE_KEY_B64`, `APNS_TOPIC` |                         | Apple's push key and the app's bundle ID; all four or off |
+
+With neither `KLAXON_PUBLIC_URL` nor `KLAXON_ALLOWED_HOSTS` set, Klaxon answers only to `localhost`,
+`127.0.0.1` and `::1`. Set one of them to open it under another name or address. `/health` and
+`/metrics` answer under any name.
 
 Klaxon has no sign-in of its own, and anyone who can reach it can silence an alert. Put it behind a
 sign-in, and let only Alertmanager reach the webhook without one.
