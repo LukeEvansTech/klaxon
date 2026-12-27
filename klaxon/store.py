@@ -187,8 +187,7 @@ def ended(db: DB, q: str, page: int) -> tuple[list[dict[str, Any]], int]:
     if asked := find.fold(q).split():
         # The stored text is already folded. Match even short words beyond the first piece.
         where += (
-            " AND NOT EXISTS (SELECT 1 FROM json_each(?)"
-            " WHERE instr(firings.search, value) = 0)"
+            " AND NOT EXISTS (SELECT 1 FROM json_each(?) WHERE instr(firings.search, value) = 0)"
         )
         args.append(json.dumps(asked))
         # The index holds three letters in a row, so a shorter word narrows nothing by itself.
