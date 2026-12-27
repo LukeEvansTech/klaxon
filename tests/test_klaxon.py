@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
-from fieldkit import net
+from fieldkit import find, net
 from klaxon import board, config, store, words
 from klaxon.web import create_app
 
@@ -417,6 +417,37 @@ def test_the_search_index_keeps_up_and_asks_only_for_what_matches(app, am):
         " (SELECT rowid FROM firings_words WHERE firings_words MATCH 'two')"
     )
     assert not any(r["detail"].startswith("SCAN firings ") for r in plan)
+
+
+def test_history_keeps_the_end_of_long_entries_across_startup(app):
+    text = "a" * (find.MAX_FOLD - len("down ") - 2) + "bridge Café zx"
+    past(app, 9, name=text)
+    assert store.ended(app.db, "bridge cafe zx", 1)[1] == 1
+    whole = "down " + text.lower().replace("é", "e")
+    for before in (whole, whole[: find.MAX_FOLD]):
+        app.db.run("UPDATE firings SET search = ?", before)
+        again = store.DB(app.db.path, store.SCHEMA, store.migrate)
+        assert again.one("SELECT search FROM firings")["search"] == whole
+        assert store.ended(again, "bridge café zx", 1)[1] == 1
+        assert store.ended(again, "zx", 1)[1] == 1
+        assert store.ended(again, "bridge xy", 1)[1] == 0
+
+
+@pytest.mark.parametrize("start", ["ﬃ", "e\u0301"])
+def test_history_recognizes_a_prefix_of_the_folded_index(app, start):
+    text = start + "a" * find.MAX_FOLD + " tail"
+    past(app, 9, name=text)
+    whole = "down " + find.fold(start) + "a" * find.MAX_FOLD + " tail"
+    app.db.run("UPDATE firings SET search = ?", whole[: find.MAX_FOLD])
+    again = store.DB(app.db.path, store.SCHEMA, store.migrate)
+    assert again.one("SELECT search FROM firings")["search"] == whole
+    assert store.ended(again, "tail", 1)[1] == 1
+
+
+def test_history_folds_a_word_across_the_boundary(app):
+    text = "a" * (find.MAX_FOLD - len("down ") - 2) + "ΟΣΑ"
+    past(app, 9, name=text)
+    assert store.ended(app.db, "ΟΣΑ", 1)[1] == 1
 
 
 def test_a_database_from_before_the_index_is_searched_whole(app):

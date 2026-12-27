@@ -56,16 +56,44 @@ _RECORDING = threading.Lock()
 NOISIEST = 20
 
 
+def _fold_history(text: str) -> str:
+    """Fold a whole firing in pieces, keeping words that cross a boundary together."""
+    size = find.MAX_FOLD
+    if len(text) <= size:
+        return find.fold(text)
+    # Give contextual lowercase forms such as Greek sigma the whole word.
+    text = text.lower()
+    return "".join(find.fold(text[i : i + size]) for i in range(0, len(text), size))
+
+
+def _migrate_search(search: str, labels: str, annotations: str) -> str:
+    """Match saved prefixes against the original values and the folded index."""
+    size = find.MAX_FOLD
+    if len(search) == size or len(labels) + len(annotations) > size:
+        values = [*json.loads(labels).values(), *json.loads(annotations).values()]
+        whole = " ".join(values)
+        # Folding can expand or contract text. A prefix can come from either side
+        # of that conversion, including an index folded again on startup.
+        prefix = find.fold(whole)
+        folded = _fold_history(whole)
+        if search in (prefix, prefix[:size], folded[:size]):
+            return folded
+    return _fold_history(search)
+
+
 def migrate(c: sqlite3.Connection) -> None:
     """Make the search index when it does not match the table: a copied database may have other row
     numbers, and one from before 0.5 has no index and words not folded. Otherwise nothing is
     written, so a full disk does not stop the start."""
+    c.create_function("history_text", 3, _migrate_search, deterministic=True)
     try:
         c.execute("INSERT INTO firings_words (firings_words, rank) VALUES ('integrity-check', 1)")
     except sqlite3.DatabaseError:
         c.execute("INSERT INTO firings_words (firings_words) VALUES ('rebuild')")
-    # fold comes with each of the DB's connections; set again here, SQLite may refuse it as in use
-    c.execute("UPDATE firings SET search = fold(search) WHERE search <> fold(search)")
+    c.execute(
+        "UPDATE firings SET search = history_text(search, labels, annotations)"
+        " WHERE search <> history_text(search, labels, annotations)"
+    )
 
 
 def record(db: DB, alerts: list[dict[str, Any]], now: str) -> None:
@@ -109,7 +137,7 @@ def _record(db: DB, alerts: list[dict[str, Any]], now: str) -> None:
                     words.which(labels),
                     json.dumps(labels),
                     json.dumps(a["annotations"]),
-                    find.fold(" ".join([*labels.values(), *a["annotations"].values()])),
+                    _fold_history(" ".join([*labels.values(), *a["annotations"].values()])),
                     a.get("generatorURL", ""),
                 ),
             )
@@ -157,8 +185,11 @@ def ended(db: DB, q: str, page: int) -> tuple[list[dict[str, Any]], int]:
     where = "ended IS NOT NULL"
     args: list[Any] = []
     if asked := find.fold(q).split():
-        where += " AND found(?, search)"
-        args.append(q)
+        # The stored text is already folded. Match even short words beyond the first piece.
+        where += (
+            " AND NOT EXISTS (SELECT 1 FROM json_each(?) WHERE instr(firings.search, value) = 0)"
+        )
+        args.append(json.dumps(asked))
         # The index holds three letters in a row, so a shorter word narrows nothing by itself.
         if long := [w for w in asked if len(w) > 2 and w.isprintable()]:
             where += " AND rowid IN (SELECT rowid FROM firings_words WHERE firings_words MATCH ?)"
