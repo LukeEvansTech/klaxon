@@ -34,12 +34,16 @@ class Unread(api.Problem):
 
 def _read(db: DB, s: Settings) -> list[dict[str, Any]]:
     """Everything Alertmanager holds; the alerts a person should see are kept in the history."""
+    asked: list[store.Asked] = []
+    _keep(lambda: asked.append(store.ask(db)))
     try:
         found = alertmanager.alerts(s.alertmanager)
     except Exception as e:  # any failure here is the same one to the reader
         log.warning("Alertmanager not read: %s", type(e).__name__)
         raise Unread() from e
-    _keep(lambda: store.record(db, [a for a in found if _shown(a)], alertmanager.now()))
+    if asked:
+        shown = [a for a in found if _shown(a)]
+        _keep(lambda: store.record(db, shown, alertmanager.now(), asked[0]))
     return found
 
 
@@ -332,7 +336,8 @@ def tell(db: DB, s: Settings, group: dict[str, Any]) -> str:
     the alert that said it fired."""
     for a in group["alerts"]:
         if a["status"] == "resolved":
-            _keep(partial(store.clear, db, a["fingerprint"], alertmanager.stamp(a["endsAt"])))
+            started, ended = (alertmanager.stamp(a[k]) for k in ("startsAt", "endsAt"))
+            _keep(partial(store.clear, db, a["fingerprint"], started, ended))
     title, body, about, firing = words.notification(group)
     alone = f"alerts/{about[0]['fingerprint']}" if len(about) == 1 else ""
     worst = words.rank(about[0]["labels"])

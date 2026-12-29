@@ -13,7 +13,8 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 from fieldkit import find, net
-from klaxon import board, config, store, words
+from klaxon import alertmanager, board, config, store, words
+from klaxon.alertmanager import stamp
 from klaxon.web import create_app
 
 from .estate import NOW, example, group, told, z
@@ -362,12 +363,217 @@ def test_alertmanagers_word_that_it_cleared_is_taken_at_once(app, am):
     assert app.web.get(f"/api/v1/alerts/{one}").json()["state_label"] == "Cleared"
 
 
-def test_a_history_that_cannot_be_written_hides_nothing(app, am, monkeypatch):
+def at(minutes):
+    return stamp(NOW + dt.timedelta(minutes=minutes))
+
+
+def span(app, number):
+    """Each firing of one alert as (start, end), the first first."""
+    rows = app.db.all(
+        "SELECT started, ended FROM firings WHERE fingerprint = ? ORDER BY started", number
+    )
+    return [(r["started"], r["ended"]) for r in rows]
+
+
+def resolved(number, start, end):
+    times = {"startsAt": at(start), "endsAt": at(end)}
+    return {**told("resolved", number, alertname="Twice"), **times}
+
+
+def refire(am, start):
+    """The same rule firing afresh: Alertmanager holds one alert for a fingerprint."""
+    number = am.fire("Twice", "warning")
+    am.held = [a for a in am.held if a["fingerprint"] != number] + [am.held[-1]]
+    am.held[-1]["startsAt"] = at(start)
+    return number
+
+
+def test_a_resolution_sent_again_leaves_an_earlier_firing_alone(app, am):
+    one = refire(am, -5)
+    read(app, am, 0)
+    refire(am, 1)
+    read(app, am, 1)
+    am.clear(one)
+    app.answer = "failed: push"
+    assert hook(app, resolved(one, 1, 2)).status_code == 503
+    app.answer = "sent"
+    for _ in range(2):
+        assert hook(app, resolved(one, 1, 2)).is_success
+        assert span(app, one) == [(at(-5), None), (at(1), at(2))]
+    reads(app, am, 2, 5)
+    assert span(app, one) == [(at(-5), at(0)), (at(1), at(2))]
+
+
+def test_a_resolution_sent_again_does_not_end_a_firing_that_is_back(app, am):
+    one = refire(am, -5)
+    read(app, am, 0)
+    hook(app, resolved(one, -5, 1))
+    read(app, am, 2)  # asked for after the resolution, so it is firing after all
+    hook(app, resolved(one, -5, 1))
+    assert span(app, one) == [(at(-5), None)]
+    hook(app, resolved(one, -5, 3))  # another resolution, not the first again
+    assert span(app, one) == [(at(-5), at(3))]
+
+
+@pytest.mark.parametrize("start", [-6, -4])
+def test_a_resolution_with_another_start_ends_the_firing_it_overlaps_once(app, am, start):
+    one = refire(am, -5)
+    read(app, am, 0)
+    hook(app, resolved(one, start, 1))
+    assert span(app, one) == [(at(-5), at(1))]
+    refire(am, 1)
+    read(app, am, 2)
+    hook(app, resolved(one, start, 1))
+    assert span(app, one) == [(at(-5), at(1)), (at(1), None)]
+
+
+def test_a_resolution_of_a_firing_never_read_does_not_end_the_one_before(app, am):
+    one = refire(am, -5)
+    read(app, am, 0)
+    hook(app, resolved(one, 1, 2))
+    assert span(app, one) == [(at(-5), None)]
+
+
+@pytest.fixture
+def slow(app, am, monkeypatch):
+    """Start a real read of the board and hold its answer back. Call what is given to let go."""
+    whole, held = am.request, []
+
+    def request(*args, **more):
+        got = whole(*args, **more)  # the answer is as of now, however late it lands
+        if threading.current_thread() in waits:
+            answered, go = waits[threading.current_thread()]
+            answered.set()
+            assert go.wait(10)
+        return got
+
+    waits = {}
+    monkeypatch.setattr(alertmanager.net, "request", request)
+
+    def begin():
+        thread = threading.Thread(target=board.now, args=(app.db, app.s))
+        waits[thread] = answered, go = threading.Event(), threading.Event()
+        held.append((thread, go))
+        thread.start()
+        assert answered.wait(10)
+
+        def finish():
+            go.set()
+            thread.join(10)
+            assert not thread.is_alive()
+
+        return finish
+
+    yield begin
+    for thread, go in held:
+        go.set()
+        thread.join(10)
+
+
+def test_a_read_from_before_the_resolution_does_not_undo_it(app, am, slow):
+    one = refire(am, -5)
+    app.now()
+    finish = slow()
+    am.clear(one)
+    hook(app, resolved(one, -5, 0))
+    finish()
+    assert span(app, one) == [(at(-5), at(0))]
+    got = app.web.get("/api/v1/history").json()["items"]
+    assert [(a["id"], a["ended_at"]) for a in got] == [(one, at(0))]
+
+
+def test_a_firing_only_the_overtaken_read_caught_is_kept_with_its_end(app, am, slow):
+    one = refire(am, -5)
+    finish = slow()
+    am.clear(one)
+    hook(app, resolved(one, -5, 0))
+    finish()
+    assert span(app, one) == [(at(-5), at(0))]
+
+
+def test_a_resolution_does_not_hide_the_firing_after_it(app, am, slow):
+    one = refire(am, -5)
+    app.now()
+    refire(am, -1)
+    finish = slow()
+    hook(app, resolved(one, -5, -2))
+    finish()
+    assert span(app, one) == [(at(-5), at(-2)), (at(-1), None)]
+
+
+def test_a_read_that_a_later_one_overtook_changes_nothing_the_later_one_saw(app, am, slow):
+    one = refire(am, -5)
+    am.held[-1]["annotations"] = {"summary": "old words"}
+    finish = slow()
+    refire(am, -2)  # it cleared and fired again
+    am.held[-1]["annotations"] = {"summary": "new words"}
+    app.now()
+    seen = store.last_read(app.db)
+    finish()
+    assert span(app, one) == [(at(-2), None)]
+    assert store.latest(app.db, one)["annotations"] == {"summary": "new words"}
+    assert store.last_read(app.db) == seen
+
+
+def test_an_overtaken_read_does_not_reopen_what_went_missing_but_a_new_one_does(app, am):
+    one = refire(am, -5)
+    read(app, am, 0)
+    held, late = am.held, store.ask(app.db)
+    am.held = []
+    reads(app, am, 1, 5)
+    assert span(app, one) == [(at(-5), at(0))]
+    store.record(app.db, held, at(5), late)
+    assert span(app, one) == [(at(-5), at(0))]
+    am.held = held
+    read(app, am, 6)
+    assert span(app, one) == [(at(-5), None)]
+
+
+def test_an_overtaken_read_still_adds_what_no_other_read_caught(app, am, slow):
+    one = refire(am, -5)
+    finish = slow()
+    am.clear(one)
+    app.now()
+    finish()
+    assert span(app, one) == [(at(-5), None)]
+
+
+def test_ending_what_went_missing_looks_only_at_what_is_open(app, am):
+    with app.db.tx() as c:
+        c.executemany(
+            "INSERT INTO firings VALUES (?, ?, ?, ?, 'Old', '', '{}', '{}', 'old', '')",
+            [(f"old{n}", at(-n - 60), at(-n - 50), at(-n - 50)) for n in range(2000)],
+        )
+    gone, still = refire(am, -5), am.fire("Still", "warning")
+    read(app, am, 0)
+    am.clear(gone)
+    said = []
+    whole = app.db.tx
+
+    @contextmanager
+    def tx():
+        with whole() as c:
+            c.set_trace_callback(said.append)
+            yield c
+            c.set_trace_callback(None)
+
+    app.db.tx = tx
+    reads(app, am, 1, 4)
+    app.db.tx = whole
+    assert span(app, gone) == [(at(-5), at(0))] and span(app, still)[0][1] is None
+    assert store.ended(app.db, "", 1)[1] == 2001
+    ending = [sql for sql in said if sql.startswith("UPDATE firings SET ended = seen")]
+    plan = [r["detail"] for r in app.db.all("EXPLAIN QUERY PLAN " + ending[-1])]
+    assert plan == ["SEARCH firings USING INDEX firings_open (seen<?)"]
+
+
+@pytest.mark.parametrize("broken", ["ask", "record"])
+def test_a_history_that_cannot_be_written_hides_nothing(app, am, monkeypatch, broken):
     def full(*_):
         raise sqlite3.OperationalError("database or disk is full")
 
     am.fire("Down", "critical")
-    monkeypatch.setattr(store, "record", full)
+    monkeypatch.setattr(store, broken, full)
     monkeypatch.setattr(store, "clear", full)
     assert names(app.now()["firing"]) == ["Down"]
     assert hook(app, told("resolved", "a1", alertname="Gone")).is_success
@@ -376,7 +582,7 @@ def test_a_history_that_cannot_be_written_hides_nothing(app, am, monkeypatch):
 def test_the_history_is_searched_by_what_it_says(app, am):
     one = am.fire("Gone", "warning", hours=2, notes={"summary": "The café is dark"})
     app.now()
-    store.clear(app.db, one, z(NOW)[:19] + "Z")
+    store.clear(app.db, one, stamp(NOW - dt.timedelta(hours=2)), stamp(NOW))
     found = {q: store.ended(app.db, q, 1)[1] for q in ("cafe dark", "gone", "summary")}
     assert found == {"cafe dark": 1, "gone": 1, "summary": 0}
 
@@ -388,7 +594,7 @@ def past(app, number, hours=1, **words):
     labels = {"alertname": "Down", **words}
     one = {"fingerprint": f"{number:x}", "startsAt": z(began), "labels": labels, "annotations": {}}
     store.record(app.db, [one], over)
-    store.clear(app.db, one["fingerprint"], over)
+    store.clear(app.db, one["fingerprint"], stamp(began), over)
 
 
 def test_the_search_index_keeps_up_and_asks_only_for_what_matches(app, am):
@@ -655,7 +861,7 @@ def test_the_phones_fixtures_are_real_answers(app, am, request, monkeypatch):
             ],
             over,
         )
-        store.clear(app.db, f"{hours:016x}", over)
+        store.clear(app.db, f"{hours:016x}", stamp(NOW - dt.timedelta(hours=hours)), over)
     app.now()
     for file, path in (
         ("now", "now"),
@@ -679,7 +885,8 @@ def test_history_opens_each_cleared_occurrence_even_when_refiring_or_offline(app
         one = am.fire("Repeated", "warning", hours=hours, notes={"summary": f"Event {hours}"})
         app.now()
         am.clear(one)
-        store.clear(app.db, one, z(NOW - dt.timedelta(hours=hours - 1)))
+        began = NOW - dt.timedelta(hours=hours)
+        store.clear(app.db, one, stamp(began), stamp(began + dt.timedelta(hours=1)))
     one = am.fire("Repeated", "warning", notes={"summary": "Live alert"})
     assert "Live alert" in app.web.get(f"/alerts/{one}").text
     am.down = True
