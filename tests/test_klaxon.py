@@ -289,7 +289,10 @@ def read(app, am, minutes):
     )
 
 
-def test_an_alert_that_clears_moves_to_the_history(app, am):
+def test_an_alert_that_clears_moves_to_the_history(app, am, monkeypatch):
+    # Opening the alert records a read too. Keep it on the same clock as the simulated polls.
+    minute = 0
+    monkeypatch.setattr(alertmanager, "now", lambda: stamp(NOW + dt.timedelta(minutes=minute)))
     one = am.fire("Gone", "warning", hours=2)
     read(app, am, 0)
     am.clear(one)
@@ -298,6 +301,7 @@ def test_an_alert_that_clears_moves_to_the_history(app, am):
     reads(app, am, 1, 2)
     assert store.ended(app.db, "", 1)[1] == 0  # an Alertmanager that restarted looks the same
     reads(app, am, 3, 4)
+    minute = 4
     got = app.web.get("/api/v1/history").json()["items"][0]
     assert (got["name"], got["state_label"], got["lasted"]) == ("Gone", "Cleared", "2 h")
     # its notification may be tapped long after
