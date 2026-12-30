@@ -504,6 +504,20 @@ def test_a_firing_only_the_overtaken_read_caught_is_kept_when_the_next_one_ended
     assert span(app, one) == [(at(-5), at(-3))]
 
 
+@pytest.mark.parametrize("over", [False, True])
+def test_a_firing_only_the_overtaken_read_caught_is_kept_beside_a_later_one(app, am, slow, over):
+    one = refire(am, -5)
+    finish = slow()
+    hook(app, resolved(one, -5, -3))
+    refire(am, -2)
+    app.now()  # a newer read has kept the next firing already
+    if over:
+        am.clear(one)
+        hook(app, resolved(one, -2, 0))
+    finish()
+    assert span(app, one) == [(at(-5), at(-3)), (at(-2), at(0) if over else None)]
+
+
 def test_a_resolution_does_not_hide_the_firing_after_it(app, am, slow):
     one = refire(am, -5)
     app.now()

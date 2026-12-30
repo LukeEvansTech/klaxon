@@ -184,9 +184,21 @@ def _resolved_since(c: sqlite3.Connection, a: dict[str, Any], started: str, aske
         " ORDER BY started = ? DESC, id DESC LIMIT 1",
         (a["fingerprint"], asked.resolution, started, started),
     ).fetchone()
-    if told and told["started"] == started and not _known(c, a, started):
+    if told and told["started"] == started and not _overlapped(c, a, started, told["ended"]):
         c.execute(f"{_ADD} DO NOTHING", _row(a, started, told["ended"], told["ended"]))
     return bool(told)
+
+
+def _overlapped(c: sqlite3.Connection, a: dict[str, Any], started: str, ended: str) -> bool:
+    """Whether the history has a firing going at some time in between: the same one, though two
+    servers can disagree on its start. A later firing is another one, and hides nothing."""
+    return bool(
+        c.execute(
+            "SELECT 1 FROM firings WHERE fingerprint = ? AND started < ?"
+            " AND COALESCE(ended, seen) >= ?",
+            (a["fingerprint"], ended, started),
+        ).fetchone()
+    )
 
 
 def _known(c: sqlite3.Connection, a: dict[str, Any], started: str) -> bool:
