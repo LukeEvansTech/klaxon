@@ -24,6 +24,8 @@ this file holds what the code does not say.
 - **An alert that is missing has not cleared yet.** An Alertmanager that restarted knows nothing
   for about a minute, so an alert ends after three minutes of unbroken reads without it, at the
   time it was last seen, or at once when Alertmanager's webhook says it resolved.
+- **An answer is as old as its question.** A read asked for before a resolution, or before a read
+  already kept, must not undo it (`store.ask`). A webhook sent again changes nothing.
 - **A notification no phone took is a 5xx.** Alertmanager then tries again, and its failure metric
   is what tells a person that push is broken. Never answer 200 for `off` or `failed`.
 - **Alertmanager decides what is sent.** No routing, grouping or repeating is copied here.

@@ -42,7 +42,7 @@ def main() -> None:
             ],
             over,
         )
-        store.clear(db, f"{n:016x}", over)
+        store.clear(db, f"{n:016x}", alertmanager.stamp(began_at), over)
     am = Alertmanager()
     example(am)
     alertmanager.net.request = am.request  # type: ignore[assignment]

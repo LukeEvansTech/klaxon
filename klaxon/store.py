@@ -4,10 +4,11 @@ after it clears, so every read of it is kept here."""
 from __future__ import annotations
 
 import datetime as dt
+import itertools
 import json
 import sqlite3
 import threading
-from typing import Any
+from typing import Any, NamedTuple
 
 from fieldkit import find
 from fieldkit.db import DB
@@ -31,6 +32,14 @@ CREATE TABLE IF NOT EXISTS firings (
 CREATE INDEX IF NOT EXISTS firings_started ON firings (started DESC);
 CREATE INDEX IF NOT EXISTS firings_ended ON firings (ended DESC, started DESC, fingerprint)
     WHERE ended IS NOT NULL;
+CREATE INDEX IF NOT EXISTS firings_open ON firings (seen) WHERE ended IS NULL;
+CREATE TABLE IF NOT EXISTS resolutions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    fingerprint TEXT NOT NULL,
+    started TEXT NOT NULL,
+    ended TEXT NOT NULL,
+    UNIQUE (fingerprint, started, ended)
+);
 CREATE VIRTUAL TABLE IF NOT EXISTS firings_words
     USING fts5(search, content='firings', tokenize='trigram');
 CREATE TRIGGER IF NOT EXISTS firings_added AFTER INSERT ON firings BEGIN
@@ -53,7 +62,22 @@ GONE_AFTER = dt.timedelta(minutes=3)
 GAP = dt.timedelta(seconds=90)  # between two reads of one unbroken run; config keeps reads closer
 KEEP = dt.timedelta(days=365)
 _RECORDING = threading.Lock()
+_TURNS = itertools.count(1)
+_KEPT = {"turn": 0}  # the newest read kept, under _RECORDING; the reads are all of this process
 NOISIEST = 20
+
+
+class Asked(NamedTuple):
+    """Where a read stands among the others and the resolutions, taken before it is sent: its
+    answer says nothing about what happened after that."""
+
+    turn: int
+    resolution: int
+
+
+def ask(db: DB) -> Asked:
+    row = db.one("SELECT COALESCE(MAX(id), 0) AS last FROM resolutions")
+    return Asked(next(_TURNS), row["last"])
 
 
 def _fold_history(text: str) -> str:
@@ -96,15 +120,20 @@ def migrate(c: sqlite3.Connection) -> None:
     )
 
 
-def record(db: DB, alerts: list[dict[str, Any]], now: str) -> None:
+def record(db: DB, alerts: list[dict[str, Any]], now: str, asked: Asked | None = None) -> None:
     """Keep one good read, one at a time: the loop's and a page's can arrive together. After an
     outage one would else take the other's word that reading is unbroken, with a start from before
-    the outage, and end every alert it does not have."""
+    the outage, and end every alert it does not have. ``asked`` is from before the read was sent."""
+    asked = asked or ask(db)
     with _RECORDING:
-        _record(db, alerts, now)
+        if asked.turn < _KEPT["turn"]:
+            _record_late(db, alerts, now, asked)
+        else:
+            _record(db, alerts, now, asked)
+            _KEPT["turn"] = asked.turn
 
 
-def _record(db: DB, alerts: list[dict[str, Any]], now: str) -> None:
+def _record(db: DB, alerts: list[dict[str, Any]], now: str, asked: Asked) -> None:
     """An alert missing for ``GONE_AFTER`` of unbroken reads ended when it was
     last seen; one that comes back with the same start was never gone."""
     at = dt.datetime.fromisoformat(now)
@@ -117,29 +146,18 @@ def _record(db: DB, alerts: list[dict[str, Any]], now: str) -> None:
         db.put("reading_since", since)
     with db.tx() as c:
         for a in alerts:
-            labels, started = a["labels"], alertmanager.stamp(a["startsAt"])
+            started = alertmanager.stamp(a["startsAt"])
+            if _resolved_since(c, a, started, asked):
+                continue
             # two Prometheus servers can disagree on the start, and Alertmanager keeps the earliest
             c.execute(
                 "DELETE FROM firings WHERE fingerprint = ? AND ended IS NULL AND started > ?",
                 (a["fingerprint"], started),
             )
             c.execute(
-                "INSERT INTO firings"
-                " (fingerprint, started, seen, name, which, labels, annotations, search,"
-                " source) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
-                " ON CONFLICT (fingerprint, started) DO UPDATE SET seen = excluded.seen,"
+                f"{_ADD} DO UPDATE SET seen = excluded.seen,"  # nosec B608 - constants
                 " annotations = excluded.annotations, search = excluded.search, ended = NULL",
-                (
-                    a["fingerprint"],
-                    started,
-                    now,
-                    labels.get("alertname", "Alert"),
-                    words.which(labels),
-                    json.dumps(labels),
-                    json.dumps(a["annotations"]),
-                    _fold_history(" ".join([*labels.values(), *a["annotations"].values()])),
-                    a.get("generatorURL", ""),
-                ),
+                _row(a, started, now),
             )
         if since <= gone:
             c.execute("UPDATE firings SET ended = seen WHERE ended IS NULL AND seen < ?", (gone,))
@@ -147,16 +165,99 @@ def _record(db: DB, alerts: list[dict[str, Any]], now: str) -> None:
     db.put("read", now)
 
 
-def clear(db: DB, fingerprint: str, ended: str) -> None:
-    """Alertmanager itself said this one has cleared, so there is no need to wait and see. An
-    earlier firing still open ends as any other that went missing."""
-    db.run(
-        "UPDATE firings SET ended = ?1 WHERE fingerprint = ?2 AND started ="
-        " (SELECT max(started) FROM firings"
-        " WHERE fingerprint = ?2 AND ended IS NULL AND started <= ?1)",
-        ended,
-        fingerprint,
+def _record_late(db: DB, alerts: list[dict[str, Any]], now: str, asked: Asked) -> None:
+    """A read that a later one overtook only adds a firing the history has not got. What it says
+    of any other is out of date, and so is what it does not have."""
+    with db.tx() as c:
+        for a in alerts:
+            started = alertmanager.stamp(a["startsAt"])
+            if not (_resolved_since(c, a, started, asked) or _known(c, a, started)):
+                c.execute(f"{_ADD} DO NOTHING", _row(a, started, now))
+
+
+def _resolved_since(c: sqlite3.Connection, a: dict[str, Any], started: str, asked: Asked) -> bool:
+    """Whether Alertmanager said this firing ended after the read was asked for, so that the read
+    must not open it again. One no read had caught yet is kept with its end, also when a later
+    firing has ended since: its own resolution comes first."""
+    told = c.execute(
+        "SELECT started, ended FROM resolutions WHERE fingerprint = ? AND id > ? AND ended >= ?"
+        " ORDER BY started = ? DESC, id DESC LIMIT 1",
+        (a["fingerprint"], asked.resolution, started, started),
+    ).fetchone()
+    if told and told["started"] == started and not _overlapped(c, a, started, told["ended"]):
+        c.execute(f"{_ADD} DO NOTHING", _row(a, started, told["ended"], told["ended"]))
+    return bool(told)
+
+
+def _overlapped(c: sqlite3.Connection, a: dict[str, Any], started: str, ended: str) -> bool:
+    """Whether the history has a firing going at some time in between: the same one, though two
+    servers can disagree on its start. A later firing is another one, and hides nothing."""
+    return bool(
+        c.execute(
+            "SELECT 1 FROM firings WHERE fingerprint = ? AND started < ?"
+            " AND COALESCE(ended, seen) >= ?",
+            (a["fingerprint"], ended, started),
+        ).fetchone()
     )
+
+
+def _known(c: sqlite3.Connection, a: dict[str, Any], started: str) -> bool:
+    """Whether the history has a firing that was still going at ``started``, or a later one.
+    Alertmanager holds one alert for a fingerprint, so that is the same firing or a newer."""
+    return bool(
+        c.execute(
+            "SELECT 1 FROM firings WHERE fingerprint = ? AND COALESCE(ended, seen) >= ?",
+            (a["fingerprint"], started),
+        ).fetchone()
+    )
+
+
+_ADD = (
+    "INSERT INTO firings"
+    " (fingerprint, started, seen, name, which, labels, annotations, search, source, ended)"
+    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (fingerprint, started)"
+)
+
+
+def _row(a: dict[str, Any], started: str, seen: str, over: str | None = None) -> tuple:
+    labels = a["labels"]
+    return (
+        a["fingerprint"],
+        started,
+        seen,
+        labels.get("alertname", "Alert"),
+        words.which(labels),
+        json.dumps(labels),
+        json.dumps(a["annotations"]),
+        _fold_history(" ".join([*labels.values(), *a["annotations"].values()])),
+        a.get("generatorURL", ""),
+        over,
+    )
+
+
+def clear(db: DB, fingerprint: str, started: str, ended: str) -> None:
+    """Alertmanager itself said this one has cleared, so there is no need to wait and see. An
+    earlier firing still open ends as any other that went missing.
+
+    It says so again when no phone took the notification, so each resolution counts once. The
+    firing is the one with that start; two servers can disagree on the start, so else it is the
+    newest open one that was still seen then."""
+    with _RECORDING, db.tx() as c:
+        if not c.execute(
+            "INSERT INTO resolutions (fingerprint, started, ended) VALUES (?, ?, ?)"
+            " ON CONFLICT DO NOTHING",
+            (fingerprint, started, ended),
+        ).rowcount:
+            return
+        c.execute(
+            "UPDATE firings SET ended = ?3 WHERE fingerprint = ?1 AND ended IS NULL AND started ="
+            " (SELECT started FROM firings WHERE fingerprint = ?1 AND started <= ?3"
+            " AND (started = ?2 OR (ended IS NULL AND seen >= ?2))"
+            " ORDER BY started = ?2 DESC, started DESC LIMIT 1)",
+            (fingerprint, started, ended),
+        )
+        kept = alertmanager.stamp(dt.datetime.fromisoformat(alertmanager.now()) - KEEP)
+        c.execute("DELETE FROM resolutions WHERE ended < ?", (kept,))
 
 
 def last_read(db: DB) -> str:
