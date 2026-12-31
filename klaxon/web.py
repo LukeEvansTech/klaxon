@@ -18,7 +18,7 @@ from fieldkit import api, design, guard, metrics, pages
 from fieldkit.db import DB
 from pydantic import AwareDatetime
 
-from . import board, store
+from . import board, store, words
 from .config import Settings
 
 log = logging.getLogger(__name__)
@@ -135,6 +135,7 @@ def create_app(s: Settings, db: DB, start_reading: bool = False) -> FastAPI:
             return show(request, "alert.html", "now", e.status, failed=e.error)
         soon = dt.datetime.now(ZoneInfo(c.timezone)) + dt.timedelta(hours=4)
         asked = {"names": ["alertname"], "ends": f"{soon:%Y-%m-%dT%H:%M}", "why": "", **asked}
+        asked["matcher"] = words.matcher
         return show(request, "silence.html", "now", status, a=a, error=error, **asked)
 
     @app.get("/alerts/{number}/silences", response_class=HTMLResponse)

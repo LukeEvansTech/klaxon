@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 from typing import Any
 
@@ -16,6 +17,11 @@ WHICH = (
     " daemonset persistentvolumeclaim target site node"
 ).split()
 _POD_ADDRESS = re.compile(r"\d+\.\d+\.\d+\.\d+:\d+")  # the exporter's own, never the subject
+# What makes a bare name or value read as another condition or as a quoted one. The name's set is
+# Alertmanager's own; a value keeps its inner spaces and a pattern its backslashes.
+_ODD_NAME = re.compile(r"""[{}!=~,\\"'`\s]""")
+_ODD_VALUE = re.compile(r'[,="\x00-\x1f\x7f]|!~|^\s|\s$')
+EMPTY = "(empty)"  # stands for no value; a value spelled so is quoted
 NAMED = 5  # how many of a group are named in one notification
 
 
@@ -25,10 +31,20 @@ def severity(labels: dict[str, str]) -> tuple[str, str]:
 
 
 def matcher(m: dict[str, Any]) -> str:
-    """One condition of a silence, as Alertmanager's own pages write it."""
+    """One condition of a silence, as Alertmanager's own pages write it. A name or value that could
+    be read as more than itself is quoted and escaped, as in Alertmanager's own matchers."""
     signs = {(True, False): "=", (False, False): "!=", (True, True): "=~", (False, True): "!~"}
     sign = signs[m.get("isEqual", True), m["isRegex"]]
-    return f'{m["name"]} {sign} {m["value"] or "(empty)"}'
+    name, value = m["name"], m["value"]
+    if _ODD_NAME.search(name):
+        name = _quoted(name)
+    if value == EMPTY or _ODD_VALUE.search(value):
+        value = _quoted(value)
+    return f"{name} {sign} {value or EMPTY}"
+
+
+def _quoted(text: str) -> str:
+    return json.dumps(text, ensure_ascii=False)
 
 
 def rank(labels: dict[str, str]) -> int:
