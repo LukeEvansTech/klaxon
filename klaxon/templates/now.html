@@ -5,12 +5,18 @@
 {{ p.page_head("Now", level=1) }}
 {{ p.failed("Alertmanager", failed ~ (" It last answered " ~ (read_at | local) ~ "." if read_at else ""), "Try again", "/") }}
 {% else %}
+{# Outside the board, which a refresh replaces. The script below shows it. #}
+<div id="unread" hidden>
+  {{ p.error("What is firing now is not known", "This page was not refreshed. Anything still shown is from the last good read and may have changed.") }}
+</div>
 <div id="board" class="stack" data-runs-panel="board">
   {{ p.page_head("Now", board.firing | length, "firing", plural="firing", level=1,
     note="Read from Alertmanager " ~ (board.read_at | local)) }}
   {% for text in board.notices %}{{ p.notices([("bad", text)]) }}{% endfor %}
   {% if board.firing %}{{ r.rows(board.firing) }}
-  {% elif not board.notices %}{{ p.empty("Nothing needs you", "An alert shows here from the moment it fires until it clears.") }}{% endif %}
+  {% elif not board.notices %}<div data-all-clear>
+    {{ p.empty("Nothing needs you", "An alert shows here from the moment it fires until it clears.") }}
+  </div>{% endif %}
 </div>
 {# Apart, because an open fold is not redrawn: the alerts above still have to be. #}
 <div id="quiet" class="stack" data-runs-panel="quiet">
@@ -19,5 +25,36 @@
   {% endif %}
 </div>
 {{ p.runs_refresh("/") }}
+<script>
+  // A failed read is never an all-clear: once the board is not refreshed, take back "Nothing needs
+  // you" and the count, and say so. fieldkit redraws the board on a good answer, which undoes it.
+  {
+    const board = document.querySelector("#board");
+    const unread = document.querySelector("#unread");
+    const message = document.querySelector("[data-runs-refresh] + [role=status]");
+    const STALE = 30000; // a refresh starts every 5 s and gives up after 15 s
+    let redrawn = Date.now();
+    const doubt = () => {
+      unread.hidden = false;
+      for (const claim of document.querySelectorAll("#board [data-all-clear], #board .page-head .num")) {
+        claim.hidden = true;
+      }
+    };
+    const watch = new MutationObserver((changes) => {
+      if (changes.some((change) => change.target === board)) {
+        redrawn = Date.now();
+        unread.hidden = true;
+      } else if (message.textContent.startsWith("Could not refresh")) {
+        doubt();
+      }
+    });
+    watch.observe(board, { childList: true });
+    watch.observe(message, { childList: true });
+    // Also when no failure was said: a paused refresh, or a computer that slept.
+    setInterval(() => {
+      if (Date.now() - redrawn > STALE) doubt();
+    }, 1000);
+  }
+</script>
 {% endif %}
 {% endblock %}

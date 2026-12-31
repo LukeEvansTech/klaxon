@@ -20,7 +20,8 @@ this file holds what the code does not say.
 ## Review rules
 
 - **A failed read is never an all-clear.** `/` and `/api/v1/now` answer 502, and no alert is ended
-  in the history because of one.
+  in the history because of one. An open Now page whose refresh fails, or that nothing has redrawn
+  for 30 seconds, hides "Nothing needs you" and the count until a good read redraws it.
 - **An alert that is missing has not cleared yet.** An Alertmanager that restarted knows nothing
   for about a minute, so an alert ends after three minutes of unbroken reads without it, at the
   time it was last seen, or at once when Alertmanager's webhook says it resolved.
