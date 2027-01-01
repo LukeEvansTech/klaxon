@@ -59,14 +59,15 @@ class Firing(NamedTuple):
     severity: str
 
 
-def firings(con: sqlite3.Connection, zone: ZoneInfo, watchdog: str) -> list[Firing]:
-    """Every firing kept, read once: each section counts these, so they all agree."""
+def firings(con: sqlite3.Connection, zone: ZoneInfo, watchdog: str, read: str) -> list[Firing]:
+    """Every firing kept that began by the last good read, read once: each section counts
+    these, so they all agree. One a read is still writing waits for that read's own stamp."""
     rows = con.execute(
         "SELECT started, seen, ended IS NULL AS open, name, which,"
         " unixepoch(COALESCE(ended, seen)) - unixepoch(started) AS seconds,"
         " COALESCE(json_extract(labels, '$.severity'), '') AS severity"
-        " FROM firings WHERE name <> ?",
-        (watchdog,),
+        " FROM firings WHERE name <> ? AND started <= ?",
+        (watchdog, read),
     )
     out = []
     for r in rows:
@@ -125,7 +126,7 @@ def months(every: list[Firing], first: dt.date, today: dt.date) -> dict[str, Any
 
     # What the history holds of last month: all of it, the days since it began, or only what
     # was still firing when it began after the month was over.
-    whole, unseen = first <= before.replace(day=1), first > before
+    whole, unseen = first < before.replace(day=1), first > before
     against = "" if unseen else f" against {'' if whole else 'the part kept of '}{before:%B}"
     note = f"{today:%B} so far{against}, by the month an alert began."
     note += " An alert that fires again is counted again."
@@ -256,7 +257,7 @@ def build(
     # both in UTC: two times in one zone are taken apart by the clock on the wall
     known = min(now, dt.datetime.fromisoformat(kept["read"])) if kept.get("read") else None
     today = (known or now).astimezone(zone).date()
-    every = firings(con, zone, watchdog)
+    every = firings(con, zone, watchdog, kept.get("read") or "")
     # an alert still firing was last seen a moment ago, so the reading going on now counts too
     began = [f.seen for f in every] + ([kept["reading_since"]] if kept.get("reading_since") else [])
     first = dt.datetime.fromisoformat(min(began)).astimezone(zone).date() if began else today

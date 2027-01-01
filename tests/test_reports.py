@@ -132,7 +132,9 @@ def test_an_alert_from_before_the_history_is_kept_in_its_month(app):
 
 
 def test_a_whole_month_kept_is_said_to_be_whole(app):
-    seeded(app).put("reading_since", "2026-05-20T09:00:00Z")
+    seeded(app).put("reading_since", "2026-06-01T09:00:00Z")  # on the 1st is not the whole of it
+    assert " against the part kept of June," in section(app.db, "This month against last")["note"]
+    app.db.put("reading_since", "2026-05-31T09:00:00Z")
     note = section(app.db, "This month against last")["note"]
     assert note == (
         "July so far against June, by the month an alert began."
@@ -217,6 +219,11 @@ def test_the_figures_stop_at_the_last_good_read(app):
     sections = built(app.db)
     assert [one["empty"].endswith(said) for one in sections] == [True] * 6
     assert sections[1]["panels"][0]["emptyText"] == sections[1]["empty"]
+
+
+def test_a_firing_from_after_the_last_good_read_waits_for_its_own(app):
+    seeded(app).put("read", "2026-07-08T12:59:00Z")  # a read still being written, or a fast clock
+    assert section(app.db, "By severity")["note"].startswith(f"All 7 alerts {SINCE}. ")
 
 
 def test_a_read_is_late_by_the_time_gone_and_not_by_the_clock_on_the_wall(app):
