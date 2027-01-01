@@ -1,0 +1,272 @@
+"""The Reports page: each section's figures on a small invented history, and its empty words.
+``tests/fixtures/phone/reports.json`` is the phone's exact answer to the same history; every rule
+and device here is made up.
+
+``python -m pytest tests/test_reports.py --write-fixtures`` writes it again; format it with
+Prettier afterwards."""
+
+import datetime as dt
+import functools
+import itertools
+import json
+from pathlib import Path
+
+from klaxon import reports
+from klaxon.alertmanager import stamp
+
+FIXTURES = Path(__file__).parent / "fixtures" / "phone"
+NOW = dt.datetime(2026, 7, 15, 12, tzinfo=dt.timezone.utc)  # a Wednesday, 13:00 in London
+TZ = "Europe/London"
+_IDS = itertools.count(1)
+HISTORY = [  # rule, what it is about, began (UTC), minutes it lasted, severity
+    (
+        "DeviceOffline",
+        "Hallway lamp",
+        "2026-06-09T08:00:00Z",
+        3,
+        "warning",
+    ),  # the first: a part week
+    ("DeviceOffline", "Hallway lamp", "2026-06-16T08:10:00Z", 10, "warning"),
+    ("BackupTargetFull", "vault-02.example", "2026-06-17T22:30:00Z", 120, "critical"),
+    ("TunnelDown", "branch-office", "2026-06-23T09:00:00Z", 0.75, "critical"),
+    # June in UTC, and half past midnight on 1 July in London
+    ("DeviceOffline", "Garage heater", "2026-06-30T23:30:00Z", 20, "warning"),
+    ("DeviceOffline", "Hallway lamp", "2026-07-02T08:05:00Z", 4, "warning"),
+    ("CertificateExpiring", "shop.example", "2026-07-07T08:20:00Z", 3 * 24 * 60, "warning"),
+    ("RegistryLimitNear", "", "2026-07-08T13:00:00Z", 30, "info"),  # about nothing by name
+    ("LegacyCheck", "press-01", "2026-07-14T10:00:00Z", None, ""),  # still firing, no severity
+    # never counted: Prometheus's own by its severity, and the always-firing alert by its name
+    ("InfoInhibitor", "", "2026-06-01T00:00:00Z", None, "none"),
+    ("Watchdog", "", "2026-07-01T00:00:00Z", None, "info"),
+]
+SINCE = "since 9 Jun 2026"
+
+
+def fired(db, name, which, began, minutes, severity):
+    """One firing as the history keeps it; with no minutes it is open, and was seen just now."""
+    over = dt.datetime.fromisoformat(began) + dt.timedelta(minutes=minutes or 0)
+    labels = {"alertname": name} | ({"severity": severity} if severity else {})
+    db.run(
+        "INSERT INTO firings (fingerprint, started, seen, ended, name, which, labels,"
+        " annotations, search, source) VALUES (?, ?, ?, ?, ?, ?, ?, '{}', '', '')",
+        *(f"{next(_IDS):016x}", began, stamp(NOW - dt.timedelta(seconds=30))),
+        *(None if minutes is None else stamp(over), name, which, json.dumps(labels)),
+    )
+
+
+def seeded(app, history=None):
+    for one in HISTORY if history is None else history:
+        fired(app.db, *one)
+    return app.db
+
+
+def built(db, now=NOW):
+    with db.tx() as con:
+        return reports.build(con, tz=TZ, watchdog="Watchdog", now=now)
+
+
+def section(db, title):
+    return next(s for s in built(db) if s["title"] == title)
+
+
+def drawn(one):
+    """What a section has to draw, whatever its kind."""
+    if one["kind"] == "trend":
+        return [p for panel in one["panels"] for p in panel["points"]]
+    return one["items"] if one["kind"] == "stats" else one["rows"]
+
+
+def bars(one):
+    return [(r["label"], r["value"], r["text"]) for r in one["rows"]]
+
+
+def test_this_month_is_set_against_last_by_the_month_an_alert_began(app):
+    one = section(seeded(app), "This month against last")
+    assert one["items"] == [
+        # the heater's alert began in July by London's clock
+        {"label": "Alerts", "value": "5", "note": "4 last month"},
+        {"label": "Rules", "value": "4", "note": "3 last month"},
+        {"label": "Time firing in all", "value": "4 days 2 h", "note": "2 h 13 min last month"},
+        {"label": "Longest", "value": "3 days", "note": "2 h last month"},
+    ]
+    assert one["note"] == (
+        "July so far against the whole of June, by the month an alert began."
+        " An alert that fires again is counted again. The history begins on 9 Jun 2026."
+    )
+
+
+def test_a_month_with_no_alert_says_none(app):
+    one = section(seeded(app, HISTORY[:2]), "This month against last")
+    assert [(i["value"], i["note"]) for i in one["items"]] == [
+        ("none", "2 last month"),
+        ("none", "1 last month"),
+        ("none", "13 min last month"),
+        ("none", "10 min last month"),
+    ]
+
+
+def test_alerts_are_counted_in_whole_weeks_in_the_apps_zone(app):
+    one = section(seeded(app), "Alerts each week")
+    (panel,) = one["panels"]
+    assert [(p["at"], p["value"]) for p in panel["points"]] == [
+        ("2026-06-15", 2.0),  # the week the history begins in is a part week, and left out
+        ("2026-06-22", 1.0),
+        ("2026-06-29", 2.0),
+        ("2026-07-06", 2.0),  # and so is the week in progress
+    ]
+    assert panel["points"][0]["label"] == "Week of 15 Jun 2026 · 2 alerts"
+    assert panel["sentence"] == (
+        "2 alerts in the last whole week, against a median of 2 a week over the 3 weeks before."
+    )
+    assert one["note"] == "Whole weeks, Monday to Sunday, by when an alert began."
+
+
+def test_a_history_older_than_the_chart_starts_it_twelve_weeks_back(app):
+    old = [("DeviceOffline", "Hallway lamp", "2025-09-01T08:00:00Z", 5, "warning")]
+    (panel,) = section(seeded(app, old + HISTORY), "Alerts each week")["panels"]
+    assert [p["at"] for p in panel["points"]][:2] == ["2026-04-20", "2026-04-27"]
+    assert [p["value"] for p in panel["points"]] == [0.0] * 7 + [1.0, 2.0, 1.0, 2.0, 2.0]
+
+
+def test_what_breaks_most_is_ranked_by_how_often_with_the_time_in_all(app):
+    one = section(seeded(app), "What breaks most")
+    assert bars(one) == [
+        ("Hallway lamp", 3, "3 alerts · 17 min"),
+        ("shop.example", 1, "1 alert · 3 days"),
+        ("press-01", 1, "1 alert · 25 h 59 min"),  # still firing: up to the last read
+        ("vault-02.example", 1, "1 alert · 2 h"),
+        ("Garage heater", 1, "1 alert · 20 min"),
+        ("branch-office", 1, "1 alert · 45 s"),
+    ]
+    assert one["note"] == (
+        f"The device, app or node named by 8 alerts {SINCE}: the top 6 of 6, with how long each"
+        " one's alerts fired in all. 1 more did not name one."
+    )
+
+
+def test_what_breaks_most_stops_at_ten(app):
+    many = [
+        ("DeviceOffline", f"Lamp {n:02}", f"2026-07-{n:02}T08:00:00Z", n, "warning")
+        for n in range(1, 13)
+    ]
+    one = section(seeded(app, many), "What breaks most")
+    assert [r["label"] for r in one["rows"]] == [f"Lamp {n:02}" for n in range(12, 2, -1)]
+    assert "the top 10 of 12" in one["note"]
+
+
+def test_how_long_alerts_last_counts_the_cleared_ones_in_bands(app):
+    one = section(seeded(app), "How long alerts last")
+    assert [(r["label"], r["value"]) for r in one["rows"]] == [
+        ("Under 1 minute", 1),
+        ("1 to 5 minutes", 2),
+        ("5 to 15 minutes", 1),
+        ("15 to 30 minutes", 1),
+        ("30 to 60 minutes", 1),  # half an hour exactly is in the band that starts there
+        ("1 to 6 hours", 1),
+        ("6 to 24 hours", 0),
+        ("24 hours or more", 1),
+    ]
+    assert one["note"] == f"The 8 alerts {SINCE} that cleared. 1 more is still firing."
+
+
+def test_an_end_before_the_start_is_no_time_at_all(app):
+    # two servers can disagree on the start by seconds
+    back = [("TunnelDown", "branch-office", "2026-07-07T09:00:00Z", -0.2, "critical")]
+    one = section(seeded(app, back), "How long alerts last")
+    assert (one["rows"][0]["label"], one["rows"][0]["value"]) == ("Under 1 minute", 1)
+    assert section(app.db, "This month against last")["items"][3]["value"] == "0 s"
+
+
+def test_when_alerts_fire_is_every_hour_of_the_day_in_the_apps_zone(app):
+    one = section(seeded(app), "When alerts fire")
+    assert [r["label"] for r in one["rows"]] == [f"{hour:02}:00" for hour in range(24)]
+    assert {r["label"]: r["value"] for r in one["rows"] if r["value"]} == {
+        "00:00": 1,  # 23:30 in UTC
+        "09:00": 4,
+        "10:00": 1,
+        "11:00": 1,
+        "14:00": 1,
+        "23:00": 1,
+    }
+    assert one["note"] == f"The hour each of 9 alerts {SINCE} began, in Europe/London time."
+
+
+def test_severities_are_worst_first_and_a_missing_one_says_so(app):
+    one = section(seeded(app), "By severity")
+    assert [(r["label"], r["value"], r.get("tone")) for r in one["rows"]] == [
+        ("Critical", 2, "bad"),
+        ("Warning", 5, "warn"),
+        ("Info", 1, None),
+        ("No severity", 1, None),
+    ]
+    assert one["note"] == f"All 9 alerts {SINCE}."
+
+
+STORM = [
+    ("VolumeErrors", "exporter-0", f"2026-07-0{1 + n // 12}T06:{n:02}:00Z", 15, "critical")
+    for n in range(21)  # 12 on 1 July and 9 the day after
+]
+
+
+def test_a_storm_is_named_in_every_note_it_shapes(app):
+    sections = built(seeded(app, HISTORY[1:2] + STORM + HISTORY[5:9]))
+    said = "were one rule, VolumeErrors, on 1 Jul 2026."
+    assert sections[0]["note"].endswith(f" 12 of July's alerts {said}")
+    assert [f" 12 of them {said}" in one["note"] for one in sections[1:]] == [True] * 5
+    # what a section leaves out comes last, so "them" is what it counts
+    assert sections[2]["note"].endswith(f"{said} 1 more did not name one.")
+    assert sections[3]["note"].endswith(f"{said} 1 more is still firing.")
+
+
+def test_nine_in_a_day_is_no_storm_and_nor_is_a_day_of_a_short_history(app):
+    sections = built(seeded(app, HISTORY[1:2] + STORM[12:]))
+    assert "one rule" not in "".join(one.get("note", "") for one in sections)
+    app.db.run("DELETE FROM firings")
+    sections = built(seeded(app, STORM + HISTORY[5:6]))  # two days: a busy one is most of them
+    assert "one rule" not in "".join(one.get("note", "") for one in sections)
+
+
+def test_each_note_judges_what_its_own_section_counts(app):
+    quiet = [
+        (rule, "Hallway lamp", f"2026-06-{day:02}T08:00:00Z", 5, "warning")
+        for rule in ("DeviceOffline", "DoorOpen")
+        for day in range(1, 19)
+    ]
+    sections = built(seeded(app, quiet + STORM[:12]))
+    # a third of the weeks drawn, but a quarter of the whole history and all of a one-day July
+    assert ["one rule" in one["note"] for one in sections] == [False, True] + [False] * 4
+
+
+def test_the_watchdog_and_prometheus_own_alerts_are_in_no_count(app):
+    sections = built(seeded(app, HISTORY[9:]))
+    assert [drawn(one) for one in sections] == [[]] * 6
+
+
+def test_an_empty_history_says_so_in_every_section(app):
+    sections = built(app.db)
+    assert [drawn(one) for one in sections] == [[]] * 6
+    assert not any("note" in one for one in sections)
+    page = app.web.get("/reports")
+    assert page.status_code == 200
+    for one in sections:
+        assert one["empty"] != "Nothing to show yet." and one["empty"] in page.text
+
+
+def test_the_page_has_its_tab_and_the_phone_is_sent_the_same_sections(app, request, monkeypatch):
+    seeded(app)
+    monkeypatch.setattr(reports, "build", functools.partial(reports.build, now=NOW))
+    page = app.web.get("/reports")
+    assert page.status_code == 200
+    assert page.text.index('href="/noisiest"') < page.text.index('href="/reports"')
+    assert page.text.index('href="/reports"') < page.text.index('href="/notifications"')
+    marked = page.text[page.text.index('aria-current="page"') - 80 :][:200]
+    assert "/reports" in marked
+    assert "3 alerts · 17 min" in page.text and "4 days 2 h" in page.text
+    sent = app.web.get("/api/v1/reports").json()
+    assert dt.datetime.fromisoformat(sent["generated"])
+    assert sent["sections"] == built(app.db)
+    got = sent | {"generated": "2026-07-15T12:00:00Z"}
+    kept = FIXTURES / "reports.json"
+    if request.config.getoption("--write-fixtures"):
+        kept.write_text(json.dumps(got, indent=2) + "\n")
+    assert got == json.loads(kept.read_text()), "reports.json: rerun with --write-fixtures"

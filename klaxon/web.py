@@ -18,7 +18,7 @@ from fieldkit import api, design, guard, metrics, pages
 from fieldkit.db import DB
 from pydantic import AwareDatetime
 
-from . import board, store, words
+from . import board, reports, store, words
 from .config import Settings
 
 log = logging.getLogger(__name__)
@@ -29,6 +29,7 @@ TABS = [
     ("history", "History", "/history"),
     ("silences", "Silences", "/silences"),
     ("noisiest", "Noisiest", "/noisiest"),
+    ("reports", "Reports", "/reports"),
     ("notifications", "Notifications", "/notifications"),
 ]
 Fingerprint = InPath(pattern=r"^[0-9a-f]{1,32}$")
@@ -241,6 +242,18 @@ def create_app(s: Settings, db: DB, start_reading: bool = False) -> FastAPI:
         return {"result": answer}
 
     pages.errors(app, tpl, version=c.version)
+    reports.mount(
+        app,
+        tpl,
+        db,
+        c.timezone,
+        s.watchdog,
+        context=lambda _request: {
+            "nav": "reports",
+            "version": c.version,
+            "sign_out_url": c.sign_out_url,
+        },
+    )
     pages.notifications_page(app, tpl, db=db)
     api.mount(app, name="klaxon", version=c.version, db=db, ledger=False, common=c)
 
