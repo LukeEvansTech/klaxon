@@ -5,7 +5,7 @@
       "kind": "stats",
       "title": "This month against last",
       "note": "July so far against the whole of June, by the month an alert began. An alert that fires again is counted again. The history begins on 9 Jun 2026.",
-      "empty": "No alert began this month or last.",
+      "empty": "No alert began this month or last. The history begins on 9 Jun 2026.",
       "items": [
         {
           "label": "Alerts",

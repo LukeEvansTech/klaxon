@@ -26,7 +26,7 @@ from fieldkit import pages
 from fieldkit import reports as fk
 from fieldkit.db import DB
 
-from . import words
+from . import store, words
 
 TOP = 10  # the bars of what breaks most
 WEEKS = 12
@@ -123,10 +123,12 @@ def months(every: list[Firing], first: dt.date, today: dt.date) -> dict[str, Any
         rules = len({f.name for f in some})
         return [f"{len(some):,}", f"{rules:,}", length(sum(took)), length(max(took))]
 
-    note = f"{today:%B} so far against the whole of {before:%B}, by the month an alert began."
+    unseen = first > before  # nobody was reading last month: it had no alerts that are known of
+    against = "" if unseen else f" against the whole of {before:%B}"
+    note = f"{today:%B} so far{against}, by the month an alert began."
     note += " An alert that fires again is counted again."
-    if first > before.replace(day=1):
-        note += f" The history begins on {dmy(first)}."
+    begins = f" The history begins on {dmy(first)}." if first > before.replace(day=1) else ""
+    note += begins
     for some, end in ((theirs, before), (mine, today)):
         note += storm(some, max(first, end.replace(day=1)), end, f"{end:%B}'s alerts")
     some = mine or theirs
@@ -134,12 +136,12 @@ def months(every: list[Firing], first: dt.date, today: dt.date) -> dict[str, Any
     return fk.stats(
         "This month against last",
         [
-            (label, this, f"{last} last month")
+            (label, this, "no history last month" if unseen else f"{last} last month")
             for label, this, last in zip(labels, figures(mine), figures(theirs))
             if some
         ],
         note=note if some else "",
-        empty="No alert began this month or last.",
+        empty="No alert began this month or last." + begins,
     )
 
 
@@ -254,6 +256,7 @@ def build(
     # an alert still firing was last seen a moment ago, so the reading going on now counts too
     began = [f.seen for f in every] + ([kept["reading_since"]] if kept.get("reading_since") else [])
     first = dt.datetime.fromisoformat(min(began)).astimezone(zone).date() if began else today
+    first = max(first, today - store.KEEP)  # what cleared longer ago than that is deleted
     sections = [
         months(every, first, today),
         weekly(every, first, today),

@@ -105,6 +105,28 @@ def test_this_month_is_set_against_last_by_the_month_an_alert_began(app):
     )
 
 
+def test_a_month_before_the_history_began_is_not_a_month_with_none(app):
+    one = section(seeded(app, HISTORY[5:9]), "This month against last")  # first seen on 2 July
+    assert [(i["value"], i["note"]) for i in one["items"]][:2] == [
+        ("4", "no history last month"),
+        ("4", "no history last month"),
+    ]
+    assert one["note"] == (
+        "July so far, by the month an alert began. An alert that fires again is counted again."
+        " The history begins on 2 Jul 2026."
+    )
+    app.db.run("DELETE FROM firings")
+    app.db.put("reading_since", "2026-07-15T09:00:00Z")  # a first read today, with nothing firing
+    assert section(app.db, "This month against last")["empty"] == (
+        "No alert began this month or last. The history begins on 15 Jul 2026."
+    )
+
+
+def test_the_history_goes_back_no_further_than_what_is_kept(app):
+    seeded(app).put("reading_since", "2024-01-01T00:00:00Z")  # read without a break for years
+    assert section(app.db, "By severity")["note"] == "All 9 alerts since 15 Jul 2025."
+
+
 def test_a_month_with_no_alert_says_none(app):
     one = section(seeded(app, HISTORY[:2]), "This month against last")
     assert [(i["value"], i["note"]) for i in one["items"]] == [
@@ -166,7 +188,7 @@ def test_an_alert_still_firing_does_not_move_the_start_of_the_history(app):
 def test_the_figures_stop_at_the_last_good_read(app):
     seeded(app, HISTORY[:3]).put("read", "2026-06-27T10:00:00Z")
     sections = built(app.db)  # asked for on 15 July, weeks after the last answer
-    assert sections[0]["note"].startswith("June so far against the whole of May,")
+    assert sections[0]["note"].startswith("June so far, by the month an alert began.")
     assert [i["value"] for i in sections[0]["items"]][:2] == ["3", "2"]
     # the weeks since are not drawn as quiet ones: the last whole week is the one before the read
     assert [p["at"] for p in sections[1]["panels"][0]["points"]] == ["2026-06-15"]
