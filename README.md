@@ -29,7 +29,7 @@ A push message says what was wrong when it was sent. Klaxon shows what still is.
 - **Noisiest** lists the 20 rules that fired most often in the history, and for how long in all.
 - **Reports** counts the history: this month against last, alerts each week, what they were about
   most often, how long they lasted, the hour they began and their severity. An alert that fires
-  again is counted again, and the `Watchdog` never is. A note under each chart says what it covers.
+  again is counted again, and the `Watchdog` never is. A note under each title says what it covers.
   It names a storm: ten or more firings of one rule in one day that are a third or more of what
   the chart counts, when that covers a week or more. Nothing that began after the last good read
   is counted, and every note says so when that read is over an hour ago. What fired and cleared

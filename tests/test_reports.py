@@ -384,7 +384,9 @@ def test_an_empty_history_says_so_in_every_section(app):
 
 
 def test_a_history_never_read_is_no_all_clear(app):
+    app.db.put("reading_since", "2026-06-01T09:00:00Z")  # a first read that was not kept
     sections = built(app.db)
+    assert [drawn(one) for one in sections] == [[]] * 6  # and no run of quiet weeks since
     said = " Alertmanager has not been read yet."
     assert [one["empty"].endswith(said) for one in sections] == [True] * 6
     assert app.web.get("/reports").text.count(said.strip()) == 6

@@ -258,8 +258,11 @@ def build(
     known = min(now, dt.datetime.fromisoformat(kept["read"])) if kept.get("read") else None
     today = (known or now).astimezone(zone).date()
     every = firings(con, zone, watchdog, kept.get("read") or "")
-    # an alert still firing was last seen a moment ago, so the reading going on now counts too
-    began = [f.seen for f in every] + ([kept["reading_since"]] if kept.get("reading_since") else [])
+    # An alert still firing was last seen a moment ago, so the reading going on now counts too:
+    # once a read has been kept. Before that its start says nothing of what was read.
+    began = [f.seen for f in every]
+    if known and kept.get("reading_since"):
+        began.append(kept["reading_since"])
     first = dt.datetime.fromisoformat(min(began)).astimezone(zone).date() if began else today
     first = max(first, today - store.KEEP)  # what cleared longer ago than that is deleted
     sections = [
