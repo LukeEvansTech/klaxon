@@ -23,6 +23,8 @@ def app(tmp_path, monkeypatch, am):  # pylint: disable=unused-argument
         "KLAXON_ALERTMANAGER": "http://alertmanager.example",
         "KLAXON_PUBLIC_URL": "https://klaxon.example",
         "KLAXON_ALLOWED_HOSTS": "testserver",
+        "KLAXON_TZ": "Europe/London",
+        "KLAXON_WATCHDOG": "Watchdog",
     }.items():
         monkeypatch.setenv(key, value)
     s = config.load()

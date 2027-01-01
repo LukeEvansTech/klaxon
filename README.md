@@ -27,6 +27,13 @@ A push message says what was wrong when it was sent. Klaxon shows what still is.
   <name>" button for the app the alert is about; `runbook_url` adds "Open runbook".
 - **History** comes from a read every 30 seconds. An alert is kept for a year after it clears.
 - **Noisiest** lists the 20 rules that fired most often in the history, and for how long in all.
+- **Reports** counts the history: this month against last, alerts each week, what they were about
+  most often, how long they lasted, the hour they began and their severity. An alert that fires
+  again is counted again, and the `Watchdog` never is. A note under each title says what it covers.
+  It names a storm: ten or more firings of one rule in one day that are a third or more of what
+  the chart counts, when that covers a week or more. Nothing that began after the last good read
+  is counted, and every note says so when that read is over an hour ago. What fired and cleared
+  while Alertmanager could not be read is in no count.
 - **Notifications** are Alertmanager's own: its routes still decide what is sent, how it is grouped
   and how often it repeats. A critical alert is time-sensitive, one that clears makes no sound and
   replaces the alert that said it fired.
@@ -87,6 +94,7 @@ sign-in, and let only Alertmanager reach the webhook without one.
 | `GET /api/v1/now`                    | `firing`, `quiet`, `notices` and `read_at`                  |
 | `GET /api/v1/history`                | What has cleared, 50 to a page. Takes `q` and `page`        |
 | `GET /api/v1/noisiest`               | The 20 rules that fired most often, in `items`              |
+| `GET /api/v1/reports`                | The Reports page's figures, in `sections`                   |
 | `GET /api/v1/alerts/{id}`            | One alert as it stands, or as it was the last time it fired |
 | `GET /api/v1/silences`               | Every silence on or still to start, in `items`              |
 | `DELETE /api/v1/silences/{id}`       | Ends one, whoever made it. Answers with the list            |

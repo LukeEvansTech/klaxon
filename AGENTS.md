@@ -4,9 +4,9 @@ What Alertmanager says is firing, for one person. `README.md` covers what it doe
 this file holds what the code does not say.
 
 - `klaxon/alertmanager.py` talks to Alertmanager, `words.py` names things (pure functions),
-  `store.py` keeps the history, `board.py` puts them together and `web.py` serves the pages, the
-  phone's routes and the webhook. The look, the guard, the push and the metrics come from
-  `fieldkit`; change them there, not here.
+  `store.py` keeps the history, `reports.py` counts it for the Reports page, `board.py` puts them
+  together and `web.py` serves the pages, the phone's routes and the webhook. The look, the guard,
+  the push and the metrics come from `fieldkit`; change them there, not here.
 - It differs from the other fieldkit apps: it has no runs. What stands in for them is the last good
   read, `klaxon_last_success_timestamp_seconds`.
 - `firings.search` holds folded text (`fieldkit.find.fold`) and triggers keep `firings_words`, its
@@ -15,7 +15,7 @@ this file holds what the code does not say.
   `v*` tag: a merge to `main` deploys nothing until a tag is pushed and the pin is bumped.
 - Before pushing: `python -m pytest -q`, then black, isort, flake8, pylint, ruff and mypy with the
   configs in `.github/linters/`. `python -m pytest --write-fixtures` rewrites the phone's fixtures;
-  copy them to `klaxon-ios` when they change.
+  format `reports.json` with Prettier, and copy them to `klaxon-ios` when they change.
 
 ## Review rules
 
