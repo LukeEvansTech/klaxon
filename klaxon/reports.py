@@ -86,20 +86,19 @@ def alerts(n: int) -> str:
     return pages.count(n, "alert", sep=True)
 
 
-def storm(some: list[Firing], of: str = "them") -> str:
+def storm(some: list[Firing], start: dt.date, end: dt.date, of: str = "them") -> str:
     """The sentence a note ends with when one rule on one day is a third or more of what its
-    section counts: without it a single storm reads as the usual pattern. Not when those are from
-    under a week, where one day is most of them whatever happened."""
-    if not some:
+    section counts: without it a single storm reads as the usual pattern. Not when the section
+    covers under a week, ``start`` to ``end``, where one day is most of it whatever happened."""
+    if not some or end - start < dt.timedelta(days=6):
         return ""
     (name, day), n = collections.Counter((f.name, f.day) for f in some).most_common(1)[0]
-    days = [f.day for f in some]
-    if n < STORM or n * 3 < len(some) or max(days) - min(days) < dt.timedelta(days=6):
+    if n < STORM or n * 3 < len(some):
         return ""
     return f" {n:,} of {of} were one rule, {name}, on {dmy(day)}."
 
 
-def months(every: list[Firing], today: dt.date) -> dict[str, Any]:
+def months(every: list[Firing], first: dt.date, today: dt.date) -> dict[str, Any]:
     """This month's figures, each over last month's."""
     before = today.replace(day=1) - dt.timedelta(days=1)
     mine, theirs = (
@@ -116,10 +115,10 @@ def months(every: list[Firing], today: dt.date) -> dict[str, Any]:
 
     note = f"{today:%B} so far against the whole of {before:%B}, by the month an alert began."
     note += " An alert that fires again is counted again."
-    first = min((f.day for f in every), default=today)
     if first > before.replace(day=1):
         note += f" The history begins on {dmy(first)}."
-    note += storm(theirs, f"{before:%B}'s alerts") + storm(mine, f"{today:%B}'s alerts")
+    for some, end in ((theirs, before), (mine, today)):
+        note += storm(some, max(first, end.replace(day=1)), end, f"{end:%B}'s alerts")
     some = mine or theirs
     labels = ["Alerts", "Rules", "Time firing in all", "Longest"]
     return fk.stats(
@@ -134,12 +133,11 @@ def months(every: list[Firing], today: dt.date) -> dict[str, Any]:
     )
 
 
-def weekly(every: list[Firing], today: dt.date) -> dict[str, Any]:
+def weekly(every: list[Firing], first: dt.date, today: dt.date) -> dict[str, Any]:
     """Alerts begun in each whole week. Only the weeks drawn are handed over, and the first
     firing of all: it says whether counting began before the chart does."""
     cutoff = today - dt.timedelta(weeks=WEEKS + 2)
     days = [f.day for f in every if f.day >= cutoff]
-    first = min((f.day for f in every), default=today)
     if first < cutoff:
         days.append(first)
     one = fk.weekly(
@@ -155,11 +153,11 @@ def weekly(every: list[Firing], today: dt.date) -> dict[str, Any]:
         start = dt.date.fromisoformat(drawn[0])
         end = dt.date.fromisoformat(drawn[-1]) + dt.timedelta(weeks=1)
         note = "Whole weeks, Monday to Sunday, by when an alert began."
-        one["note"] = note + storm([f for f in every if start <= f.day < end])
+        one["note"] = note + storm([f for f in every if start <= f.day < end], start, end)
     return one
 
 
-def breaks(every: list[Firing], since: str) -> dict[str, Any]:
+def breaks(every: list[Firing], first: dt.date, today: dt.date) -> dict[str, Any]:
     """The things alerts were about most often, and how long those fired in all."""
     named = [f for f in every if f.which]
     fired = collections.Counter(f.which for f in named)
@@ -167,8 +165,9 @@ def breaks(every: list[Firing], since: str) -> dict[str, Any]:
     for f in named:
         took[f.which] += f.seconds
     top = sorted(fired, key=lambda w: (-fired[w], -took[w], w))[:TOP]
-    note = f"The device, app or node named by {alerts(len(named))} {since}: the top {len(top)}"
-    note += f" of {len(fired):,}, with how long each one's alerts fired in all." + storm(named)
+    note = f"The device, app or node named by {alerts(len(named))} since {dmy(first)}: the top"
+    note += f" {len(top)} of {len(fired):,}, with how long each one's alerts fired in all."
+    note += storm(named, first, today)
     if len(named) < len(every):
         note += f" {len(every) - len(named):,} more did not name one."
     return fk.bars(
@@ -179,14 +178,16 @@ def breaks(every: list[Firing], since: str) -> dict[str, Any]:
     )
 
 
-def lasted(every: list[Firing], since: str) -> dict[str, Any]:
-    """How long an alert fired, from those that have an end."""
+def lasted(every: list[Firing], first: dt.date, today: dt.date) -> dict[str, Any]:
+    """How long an alert fired, from those that have an end. One with none is firing, or has
+    only gone missing: its end is not known yet."""
     over = [f for f in every if not f.open]
     counted = fk.bands((f.seconds / 60 for f in over), LASTED)
-    note = f"The {alerts(len(over))} {since} that cleared." + storm(over)
+    note = f"The {alerts(len(over))} since {dmy(first)} that cleared."
+    note += storm(over, first, today)
     still = len(every) - len(over)
     if still:
-        note += f" {still:,} more {'is' if still == 1 else 'are'} still firing."
+        note += f" {still:,} more {'has' if still == 1 else 'have'} no end yet."
     return fk.bars(
         "How long alerts last",
         [(said, n) for said, (_, n) in zip(LASTED_SAID, counted)],
@@ -195,29 +196,35 @@ def lasted(every: list[Firing], since: str) -> dict[str, Any]:
     )
 
 
-def hours(every: list[Firing], since: str, tz: str) -> dict[str, Any]:
+def hours(every: list[Firing], first: dt.date, today: dt.date, tz: str) -> dict[str, Any]:
     """The hour of the day alerts began in, every hour a bar, in the app's own zone."""
     began = collections.Counter(f.hour for f in every)
-    note = f"The hour each of {alerts(len(every))} {since} began, in {tz} time."
+    note = f"The hour each of {alerts(len(every))} since {dmy(first)} began, in {tz} time."
     return fk.bars(
         "When alerts fire",
         [(f"{hour:02}:00", began[hour]) for hour in range(24) if every],
-        note=note + storm(every) if every else "",
+        note=note + storm(every, first, today) if every else "",
         empty=NOTHING,
     )
 
 
-def severities(every: list[Firing], since: str) -> dict[str, Any]:
-    """How many alerts of each severity, the worst first and then the commonest."""
-    fired = collections.Counter(f.severity for f in every)
-    rows = []
-    for raw in sorted(fired, key=lambda s: (words.rank({"severity": s}), -fired[s], s)):
-        word, tone = words.severity({"severity": raw})
-        rows.append((word if raw else "No severity", fired[raw], "", tone))
+def severities(every: list[Firing], first: dt.date, today: dt.date) -> dict[str, Any]:
+    """How many alerts of each severity, the worst first and then the commonest. Two labels
+    worded the same ("warning", "Warning") are one bar, placed and toned as the worse."""
+    fired: collections.Counter[str] = collections.Counter()
+    placed: dict[str, tuple[int, str]] = {}
+    for raw, n in collections.Counter(f.severity for f in every).items():
+        word, tone = words.severity({"severity": raw}) if raw else ("No severity", "")
+        fired[word] += n
+        placed[word] = min(placed.get(word, (99, "")), (words.rank({"severity": raw}), tone))
+    note = f"All {alerts(len(every))} since {dmy(first)}."
     return fk.bars(
         "By severity",
-        rows,
-        note=f"All {alerts(len(every))} {since}." + storm(every) if every else "",
+        [
+            (word, fired[word], "", placed[word][1])
+            for word in sorted(fired, key=lambda w: (placed[w][0], -fired[w], w))
+        ],
+        note=note + storm(every, first, today) if every else "",
         empty=NOTHING,
     )
 
@@ -230,14 +237,14 @@ def build(
     zone = ZoneInfo(tz)
     today = (now or dt.datetime.now(dt.timezone.utc)).astimezone(zone).date()
     every = firings(con, zone, watchdog)
-    since = f"since {dmy(min(f.day for f in every))}" if every else ""
+    first = min((f.day for f in every), default=today)  # where the history begins
     return [
-        months(every, today),
-        weekly(every, today),
-        breaks(every, since),
-        lasted(every, since),
-        hours(every, since, tz),
-        severities(every, since),
+        months(every, first, today),
+        weekly(every, first, today),
+        breaks(every, first, today),
+        lasted(every, first, today),
+        hours(every, first, today, tz),
+        severities(every, first, today),
     ]
 
 

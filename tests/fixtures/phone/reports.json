@@ -144,7 +144,7 @@
     {
       "kind": "bars",
       "title": "How long alerts last",
-      "note": "The 8 alerts since 9 Jun 2026 that cleared. 1 more is still firing.",
+      "note": "The 8 alerts since 9 Jun 2026 that cleared. 1 more has no end yet.",
       "empty": "No alert has cleared yet.",
       "rows": [
         {

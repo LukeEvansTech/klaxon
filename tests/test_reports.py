@@ -166,7 +166,7 @@ def test_how_long_alerts_last_counts_the_cleared_ones_in_bands(app):
         ("6 to 24 hours", 0),
         ("24 hours or more", 1),
     ]
-    assert one["note"] == f"The 8 alerts {SINCE} that cleared. 1 more is still firing."
+    assert one["note"] == f"The 8 alerts {SINCE} that cleared. 1 more has no end yet."
 
 
 def test_an_end_before_the_start_is_no_time_at_all(app):
@@ -189,6 +189,18 @@ def test_when_alerts_fire_is_every_hour_of_the_day_in_the_apps_zone(app):
         "23:00": 1,
     }
     assert one["note"] == f"The hour each of 9 alerts {SINCE} began, in Europe/London time."
+
+
+def test_severities_worded_the_same_are_one_bar(app):
+    odd = [
+        ("DoorOpen", "Hallway", f"2026-07-0{n}T08:00:00Z", 5, severity)
+        for n, severity in enumerate(("Warning", "warning", "WARNING", "page"), 1)
+    ]
+    one = section(seeded(app, odd), "By severity")
+    assert [(r["label"], r["value"], r.get("tone")) for r in one["rows"]] == [
+        ("Warning", 3, "warn"),
+        ("Page", 1, None),
+    ]
 
 
 def test_severities_are_worst_first_and_a_missing_one_says_so(app):
@@ -215,15 +227,25 @@ def test_a_storm_is_named_in_every_note_it_shapes(app):
     assert [f" 12 of them {said}" in one["note"] for one in sections[1:]] == [True] * 5
     # what a section leaves out comes last, so "them" is what it counts
     assert sections[2]["note"].endswith(f"{said} 1 more did not name one.")
-    assert sections[3]["note"].endswith(f"{said} 1 more is still firing.")
+    assert sections[3]["note"].endswith(f"{said} 1 more has no end yet.")
 
 
 def test_nine_in_a_day_is_no_storm_and_nor_is_a_day_of_a_short_history(app):
     sections = built(seeded(app, HISTORY[1:2] + STORM[12:]))
     assert "one rule" not in "".join(one.get("note", "") for one in sections)
     app.db.run("DELETE FROM firings")
-    sections = built(seeded(app, STORM + HISTORY[5:6]))  # two days: a busy one is most of them
+    # a history five days old: one busy day is most of it whatever happened
+    sections = built(seeded(app, STORM), now=dt.datetime(2026, 7, 5, 12, tzinfo=dt.timezone.utc))
     assert "one rule" not in "".join(one.get("note", "") for one in sections)
+
+
+def test_a_storm_alone_in_quiet_weeks_is_still_named(app):
+    sections = built(seeded(app, HISTORY[:1] + STORM[:12]))  # nothing else since 1 July
+    said = " 12 of them were one rule, VolumeErrors, on 1 Jul 2026."
+    assert sections[0]["note"].endswith(
+        " 12 of July's alerts were one rule, VolumeErrors, on 1 Jul 2026."
+    )
+    assert [said in one["note"] for one in sections[1:]] == [True] * 5
 
 
 def test_each_note_judges_what_its_own_section_counts(app):
@@ -233,8 +255,8 @@ def test_each_note_judges_what_its_own_section_counts(app):
         for day in range(1, 19)
     ]
     sections = built(seeded(app, quiet + STORM[:12]))
-    # a third of the weeks drawn, but a quarter of the whole history and all of a one-day July
-    assert ["one rule" in one["note"] for one in sections] == [False, True] + [False] * 4
+    # all of July and a third of the weeks drawn, but a quarter of the whole history
+    assert ["one rule" in one["note"] for one in sections] == [True, True] + [False] * 4
 
 
 def test_the_watchdog_and_prometheus_own_alerts_are_in_no_count(app):
