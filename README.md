@@ -29,8 +29,10 @@ A push message says what was wrong when it was sent. Klaxon shows what still is.
 - **Noisiest** lists the 20 rules that fired most often in the history, and for how long in all.
 - **Reports** counts the history: this month against last, alerts each week, what they were about
   most often, how long they lasted, the hour they began and their severity. An alert that fires
-  again is counted again, and the `Watchdog` never is. A note under each chart says what it covers,
-  and names a storm that makes up a third or more of it.
+  again is counted again, and the `Watchdog` never is. A note under each chart says what it covers.
+  It names a storm: ten or more firings of one rule in one day that are a third or more of what
+  the chart counts, when that covers a week or more. The figures stop at the last good read, and
+  what fired and cleared while Alertmanager could not be read is in no count.
 - **Notifications** are Alertmanager's own: its routes still decide what is sent, how it is grouped
   and how often it repeats. A critical alert is time-sensitive, one that clears makes no sound and
   replaces the alert that said it fired.

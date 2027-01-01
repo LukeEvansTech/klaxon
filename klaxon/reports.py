@@ -4,12 +4,18 @@ Every figure counts firings: an alert that clears and fires again is counted aga
 week and hour it began. Prometheus's own machinery never reaches the history (``board._shown``
 keeps a severity of ``none`` out, the Watchdog with it); it is left out here as well, by that
 severity and by the Watchdog's name. Whether an alert was silenced or sent to nobody is not kept,
-so those are counted with the rest."""
+so those are counted with the rest.
+
+The history begins at the earliest last sighting it holds, not at the oldest start: an alert can
+have fired for months before the first read. It ends at the last good read, so a time nobody
+could read Alertmanager is never counted as a quiet one. A gap in reading that is over is not
+kept anywhere: what fired and cleared inside it is in no count."""
 
 from __future__ import annotations
 
 import collections
 import datetime as dt
+import json
 import sqlite3
 from typing import Any, NamedTuple
 from zoneinfo import ZoneInfo
@@ -37,12 +43,14 @@ LASTED_SAID = [
     "24 hours or more",
 ]
 NOTHING = "Nothing has fired yet."
+STALE = dt.timedelta(hours=1)  # the finest figure here is by the hour
 
 
 class Firing(NamedTuple):
     day: dt.date  # the day and the hour it began, in the app's zone
     hour: int
     seconds: int  # to its end, or to the last read that saw it
+    seen: str  # that read, as kept
     open: bool
     name: str
     which: str
@@ -52,7 +60,7 @@ class Firing(NamedTuple):
 def firings(con: sqlite3.Connection, zone: ZoneInfo, watchdog: str) -> list[Firing]:
     """Every firing kept, read once: each section counts these, so they all agree."""
     rows = con.execute(
-        "SELECT started, ended IS NULL AS open, name, which,"
+        "SELECT started, seen, ended IS NULL AS open, name, which,"
         " unixepoch(COALESCE(ended, seen)) - unixepoch(started) AS seconds,"
         " COALESCE(json_extract(labels, '$.severity'), '') AS severity"
         " FROM firings WHERE name <> ?",
@@ -65,8 +73,8 @@ def firings(con: sqlite3.Connection, zone: ZoneInfo, watchdog: str) -> list[Firi
         began = dt.datetime.fromisoformat(r["started"]).astimezone(zone)
         # two servers can disagree on the start by seconds, and put it after the end
         took = max(0, r["seconds"] or 0)
-        kept = (r["name"], r["which"], str(r["severity"]))
-        out.append(Firing(began.date(), began.hour, took, bool(r["open"]), *kept))
+        kept = (bool(r["open"]), r["name"], r["which"], str(r["severity"]))
+        out.append(Firing(began.date(), began.hour, took, r["seen"], *kept))
     return out
 
 
@@ -134,12 +142,10 @@ def months(every: list[Firing], first: dt.date, today: dt.date) -> dict[str, Any
 
 
 def weekly(every: list[Firing], first: dt.date, today: dt.date) -> dict[str, Any]:
-    """Alerts begun in each whole week. Only the weeks drawn are handed over, and the first
-    firing of all: it says whether counting began before the chart does."""
-    cutoff = today - dt.timedelta(weeks=WEEKS + 2)
-    days = [f.day for f in every if f.day >= cutoff]
-    if first < cutoff:
-        days.append(first)
+    """Alerts begun in each whole week since the history began. Only the weeks drawn are handed
+    over, and the day it began: the week of that day is a part week, and the chart starts after."""
+    cutoff = max(first, today - dt.timedelta(weeks=WEEKS + 2))
+    days = [first] + [f.day for f in every if f.day >= cutoff]
     one = fk.weekly(
         "Alerts each week",
         days,  # already days in the app's zone
@@ -235,10 +241,16 @@ def build(
     """Every section, the most telling first, from one read on the connection ``mount`` gives.
     ``now`` is for a test that must not hang on the clock."""
     zone = ZoneInfo(tz)
-    today = (now or dt.datetime.now(dt.timezone.utc)).astimezone(zone).date()
+    now = known = (now or dt.datetime.now(dt.timezone.utc)).astimezone(zone)
+    read = con.execute("SELECT value FROM kv WHERE key = 'read'").fetchone()
+    if read and json.loads(read["value"]):
+        known = min(now, dt.datetime.fromisoformat(json.loads(read["value"])).astimezone(zone))
+    today = known.date()
     every = firings(con, zone, watchdog)
-    first = min((f.day for f in every), default=today)  # where the history begins
-    return [
+    first = today
+    if every:
+        first = dt.datetime.fromisoformat(min(f.seen for f in every)).astimezone(zone).date()
+    sections = [
         months(every, first, today),
         weekly(every, first, today),
         breaks(every, first, today),
@@ -246,6 +258,12 @@ def build(
         hours(every, first, today, tz),
         severities(every, first, today),
     ]
+    if now - known > STALE:  # a failed read is never a quiet hour: the figures stop where it did
+        late = f" Alertmanager was last read on {dmy(today)} at {known:%H:%M}, and nothing after"
+        for one in sections:
+            if "note" in one:
+                one["note"] += late + " that is counted."
+    return sections
 
 
 def mount(app: Any, templates: Any, db: DB, tz: str, watchdog: str, context: Any) -> None:

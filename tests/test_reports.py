@@ -43,14 +43,17 @@ SINCE = "since 9 Jun 2026"
 
 
 def fired(db, name, which, began, minutes, severity):
-    """One firing as the history keeps it; with no minutes it is open, and was seen just now."""
-    over = dt.datetime.fromisoformat(began) + dt.timedelta(minutes=minutes or 0)
+    """One firing as the history keeps it, last seen as it ended; with no minutes it is open,
+    and was seen just now."""
+    seen = stamp(NOW - dt.timedelta(seconds=30))
+    over = None
+    if minutes is not None:
+        seen = over = stamp(dt.datetime.fromisoformat(began) + dt.timedelta(minutes=minutes))
     labels = {"alertname": name} | ({"severity": severity} if severity else {})
     db.run(
         "INSERT INTO firings (fingerprint, started, seen, ended, name, which, labels,"
         " annotations, search, source) VALUES (?, ?, ?, ?, ?, ?, ?, '{}', '', '')",
-        *(f"{next(_IDS):016x}", began, stamp(NOW - dt.timedelta(seconds=30))),
-        *(None if minutes is None else stamp(over), name, which, json.dumps(labels)),
+        *(f"{next(_IDS):016x}", began, seen, over, name, which, json.dumps(labels)),
     )
 
 
@@ -126,6 +129,33 @@ def test_a_history_older_than_the_chart_starts_it_twelve_weeks_back(app):
     (panel,) = section(seeded(app, old + HISTORY), "Alerts each week")["panels"]
     assert [p["at"] for p in panel["points"]][:2] == ["2026-04-20", "2026-04-27"]
     assert [p["value"] for p in panel["points"]] == [0.0] * 7 + [1.0, 2.0, 1.0, 2.0, 2.0]
+
+
+def test_the_history_begins_at_its_first_sighting_and_not_at_the_oldest_start(app):
+    # firing since April when Alertmanager was first read, and last seen on 24 June
+    old = [("TunnelDown", "branch-office", "2026-04-01T08:00:00Z", 84 * 24 * 60, "critical")]
+    sections = built(seeded(app, old + HISTORY[5:9]))
+    (panel,) = sections[1]["panels"]
+    # no run of empty weeks back to April: nobody was reading then
+    assert [(p["at"], p["value"]) for p in panel["points"]] == [
+        ("2026-06-29", 1.0),
+        ("2026-07-06", 2.0),
+    ]
+    assert sections[0]["note"].endswith(" The history begins on 24 Jun 2026.")
+    assert sections[5]["note"] == "All 5 alerts since 24 Jun 2026."
+
+
+def test_the_figures_stop_at_the_last_good_read(app):
+    seeded(app, HISTORY[:3]).put("read", "2026-06-27T10:00:00Z")
+    sections = built(app.db)  # asked for on 15 July, weeks after the last answer
+    assert sections[0]["note"].startswith("June so far against the whole of May,")
+    assert [i["value"] for i in sections[0]["items"]][:2] == ["3", "2"]
+    # the weeks since are not drawn as quiet ones: the last whole week is the one before the read
+    assert [p["at"] for p in sections[1]["panels"][0]["points"]] == ["2026-06-15"]
+    said = " Alertmanager was last read on 27 Jun 2026 at 11:00, and nothing after that is counted."
+    assert [one["note"].endswith(said) for one in sections] == [True] * 6
+    app.db.put("read", stamp(NOW - dt.timedelta(minutes=5)))  # a read is never far behind
+    assert "last read" not in "".join(one["note"] for one in built(app.db))
 
 
 def test_what_breaks_most_is_ranked_by_how_often_with_the_time_in_all(app):
