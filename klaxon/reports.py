@@ -264,7 +264,9 @@ def build(
     if known and kept.get("reading_since"):
         began.append(kept["reading_since"])
     first = dt.datetime.fromisoformat(min(began)).astimezone(zone).date() if began else today
-    first = max(first, today - store.KEEP)  # what cleared longer ago than that is deleted
+    # What cleared over a year ago is deleted, and a sighting newer than the last read kept is
+    # from a read half written: the history begins inside what is kept and counted.
+    first = min(max(first, today - store.KEEP), today)
     sections = [
         months(every, first, today),
         weekly(every, first, today),
