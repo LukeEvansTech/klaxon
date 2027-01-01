@@ -23,7 +23,7 @@
   {% else %}
   <fieldset class="field">
     <legend>Silence every alert that has all of these</legend>
-    {% for l in a.labels %}{{ p.check("label", l.name ~ " = " ~ l.value, on=l.name in names, value=l.name) }}{% endfor %}
+    {% for l in a.labels %}{{ p.check("label", matcher(dict(l, isRegex=false)), on=l.name in names, value=l.name) }}{% endfor %}
   </fieldset>
   <p class="muted">Alerts that have not fired yet are covered too. The rule alone is <b>alertname</b>.</p>
   {{ p.text("ends", "Until", ends, type="datetime-local", required=true) }}
