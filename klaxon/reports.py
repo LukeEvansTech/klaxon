@@ -123,12 +123,16 @@ def months(every: list[Firing], first: dt.date, today: dt.date) -> dict[str, Any
         rules = len({f.name for f in some})
         return [f"{len(some):,}", f"{rules:,}", length(sum(took)), length(max(took))]
 
-    unseen = first > before  # nobody was reading last month: it had no alerts that are known of
-    against = "" if unseen else f" against the whole of {before:%B}"
+    # What the history holds of last month: all of it, the days since it began, or only what
+    # was still firing when it began after the month was over.
+    whole, unseen = first <= before.replace(day=1), first > before
+    against = "" if unseen else f" against {'' if whole else 'the part kept of '}{before:%B}"
     note = f"{today:%B} so far{against}, by the month an alert began."
     note += " An alert that fires again is counted again."
-    begins = f" The history begins on {dmy(first)}." if first > before.replace(day=1) else ""
-    note += begins
+    if not whole:
+        note += f" The history begins on {dmy(first)}."
+    if unseen and theirs:
+        note += f" {before:%B} has only what was still firing then."
     for some, end in ((theirs, before), (mine, today)):
         note += storm(some, max(first, end.replace(day=1)), end, f"{end:%B}'s alerts")
     some = mine or theirs
@@ -136,12 +140,12 @@ def months(every: list[Firing], first: dt.date, today: dt.date) -> dict[str, Any
     return fk.stats(
         "This month against last",
         [
-            (label, this, "no history last month" if unseen else f"{last} last month")
+            (label, this, f"{last} last month" if theirs or not unseen else "no history last month")
             for label, this, last in zip(labels, figures(mine), figures(theirs))
             if some
         ],
         note=note if some else "",
-        empty="No alert began this month or last." + begins,
+        empty="No alert in the history began this month or last.",
     )
 
 
@@ -185,7 +189,7 @@ def breaks(every: list[Firing], first: dt.date, today: dt.date) -> dict[str, Any
         "What breaks most",
         [(w, fired[w], f"{alerts(fired[w])} · {length(took[w])}") for w in top],
         note=note if top else "",
-        empty="No alert has named what it is about yet." if every else NOTHING,
+        empty="No alert in the history names what it is about." if every else NOTHING,
     )
 
 
@@ -203,7 +207,7 @@ def lasted(every: list[Firing], first: dt.date, today: dt.date) -> dict[str, Any
         "How long alerts last",
         [(said, n) for said, (_, n) in zip(LASTED_SAID, counted)],
         note=note if over else "",
-        empty="No alert has cleared yet." if every else NOTHING,
+        empty="No alert in the history has cleared yet." if every else NOTHING,
     )
 
 

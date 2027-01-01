@@ -100,7 +100,7 @@ def test_this_month_is_set_against_last_by_the_month_an_alert_began(app):
         {"label": "Longest", "value": "3 days", "note": "2 h last month"},
     ]
     assert one["note"] == (
-        "July so far against the whole of June, by the month an alert began."
+        "July so far against the part kept of June, by the month an alert began."
         " An alert that fires again is counted again. The history begins on 9 Jun 2026."
     )
 
@@ -115,10 +115,28 @@ def test_a_month_before_the_history_began_is_not_a_month_with_none(app):
         "July so far, by the month an alert began. An alert that fires again is counted again."
         " The history begins on 2 Jul 2026."
     )
-    app.db.run("DELETE FROM firings")
-    app.db.put("reading_since", "2026-07-15T09:00:00Z")  # a first read today, with nothing firing
-    assert section(app.db, "This month against last")["empty"] == (
-        "No alert began this month or last. The history begins on 15 Jul 2026."
+
+
+def test_an_alert_from_before_the_history_is_kept_in_its_month(app):
+    # firing since 30 June, and first read on 2 July: June has this one and is not known beyond it
+    seeded(app, [("TunnelDown", "branch-office", "2026-06-30T10:00:00Z", None, "critical")])
+    app.db.put("reading_since", "2026-07-02T09:00:00Z")
+    one = section(app.db, "This month against last")
+    assert [(i["value"], i["note"]) for i in one["items"]][:2] == [
+        ("none", "1 last month"),
+        ("none", "1 last month"),
+    ]
+    assert one["note"].endswith(
+        " The history begins on 2 Jul 2026. June has only what was still firing then."
+    )
+
+
+def test_a_whole_month_kept_is_said_to_be_whole(app):
+    seeded(app).put("reading_since", "2026-05-20T09:00:00Z")
+    note = section(app.db, "This month against last")["note"]
+    assert note == (
+        "July so far against June, by the month an alert began."
+        " An alert that fires again is counted again."
     )
 
 
@@ -174,6 +192,7 @@ def test_the_history_begins_at_its_first_sighting_and_not_at_the_oldest_start(ap
         ("2026-07-06", 2.0),
     ]
     assert sections[0]["note"].endswith(" The history begins on 24 Jun 2026.")
+    assert " against the part kept of June," in sections[0]["note"]
     assert sections[5]["note"] == "All 5 alerts since 24 Jun 2026."
 
 

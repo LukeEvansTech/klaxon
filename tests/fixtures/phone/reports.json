@@ -4,8 +4,8 @@
     {
       "kind": "stats",
       "title": "This month against last",
-      "note": "July so far against the whole of June, by the month an alert began. An alert that fires again is counted again. The history begins on 9 Jun 2026.",
-      "empty": "No alert began this month or last. The history begins on 9 Jun 2026.",
+      "note": "July so far against the part kept of June, by the month an alert began. An alert that fires again is counted again. The history begins on 9 Jun 2026.",
+      "empty": "No alert in the history began this month or last.",
       "items": [
         {
           "label": "Alerts",
@@ -101,7 +101,7 @@
       "kind": "bars",
       "title": "What breaks most",
       "note": "The device, app or node named by 8 alerts since 9 Jun 2026: the top 6 of 6, with how long each one's alerts fired in all. 1 more did not name one.",
-      "empty": "No alert has named what it is about yet.",
+      "empty": "No alert in the history names what it is about.",
       "rows": [
         {
           "label": "Hallway lamp",
@@ -145,7 +145,7 @@
       "kind": "bars",
       "title": "How long alerts last",
       "note": "The 8 alerts since 9 Jun 2026 that cleared. 1 more has no end yet.",
-      "empty": "No alert has cleared yet.",
+      "empty": "No alert in the history has cleared yet.",
       "rows": [
         {
           "label": "Under 1 minute",
