@@ -58,8 +58,10 @@ def fired(db, name, which, began, minutes, severity):
 
 
 def seeded(app, history=None):
+    """The history, read without a break since its first firing and a moment ago."""
     for one in HISTORY if history is None else history:
         fired(app.db, *one)
+    app.db.put("read", stamp(NOW - dt.timedelta(seconds=30)))
     return app.db
 
 
@@ -77,6 +79,11 @@ def drawn(one):
     if one["kind"] == "trend":
         return [p for panel in one["panels"] for p in panel["points"]]
     return one["items"] if one["kind"] == "stats" else one["rows"]
+
+
+def said(sections):
+    """Each section's note, or its empty words when it has nothing to draw."""
+    return [one.get("note", one["empty"]) for one in sections]
 
 
 def bars(one):
@@ -121,7 +128,10 @@ def test_alerts_are_counted_in_whole_weeks_in_the_apps_zone(app):
     assert panel["sentence"] == (
         "2 alerts in the last whole week, against a median of 2 a week over the 3 weeks before."
     )
-    assert one["note"] == "Whole weeks, Monday to Sunday, by when an alert began."
+    assert one["note"] == (
+        "Whole weeks, Monday to Sunday, by when an alert began."
+        " A week Alertmanager could not be read in looks like a quiet one."
+    )
 
 
 def test_a_history_older_than_the_chart_starts_it_twelve_weeks_back(app):
@@ -145,6 +155,14 @@ def test_the_history_begins_at_its_first_sighting_and_not_at_the_oldest_start(ap
     assert sections[5]["note"] == "All 5 alerts since 24 Jun 2026."
 
 
+def test_an_alert_still_firing_does_not_move_the_start_of_the_history(app):
+    # its last sighting is a moment ago, but reading has gone on unbroken since 1 June
+    seeded(app, HISTORY[8:9]).put("reading_since", "2026-06-01T09:00:00Z")
+    sections = built(app.db)
+    assert [p["value"] for p in sections[1]["panels"][0]["points"]] == [0.0] * 5
+    assert sections[5]["note"] == "All 1 alert since 1 Jun 2026."
+
+
 def test_the_figures_stop_at_the_last_good_read(app):
     seeded(app, HISTORY[:3]).put("read", "2026-06-27T10:00:00Z")
     sections = built(app.db)  # asked for on 15 July, weeks after the last answer
@@ -152,10 +170,22 @@ def test_the_figures_stop_at_the_last_good_read(app):
     assert [i["value"] for i in sections[0]["items"]][:2] == ["3", "2"]
     # the weeks since are not drawn as quiet ones: the last whole week is the one before the read
     assert [p["at"] for p in sections[1]["panels"][0]["points"]] == ["2026-06-15"]
-    said = " Alertmanager was last read on 27 Jun 2026 at 11:00, and nothing after that is counted."
+    said = " Alertmanager was last read on 27 Jun 2026 at 11:00: what has fired since is not known."
     assert [one["note"].endswith(said) for one in sections] == [True] * 6
-    app.db.put("read", stamp(NOW - dt.timedelta(minutes=5)))  # a read is never far behind
-    assert "last read" not in "".join(one["note"] for one in built(app.db))
+    app.db.run("DELETE FROM firings")  # and with no alert kept, that is not an all-clear either
+    sections = built(app.db)
+    assert [one["empty"].endswith(said) for one in sections] == [True] * 6
+    assert sections[1]["panels"][0]["emptyText"] == sections[1]["empty"]
+
+
+def test_a_read_is_late_by_the_time_gone_and_not_by_the_clock_on_the_wall(app):
+    at = dt.datetime.fromisoformat
+    seeded(app, [("DoorOpen", "Hallway", "2026-03-20T08:00:00Z", 5, "warning")])
+    app.db.put("read", "2026-03-29T00:59:55Z")  # ten seconds before London's clocks go forward
+    assert "last read" not in "".join(said(built(app.db, at("2026-03-29T01:00:05Z"))))
+    app.db.put("read", "2026-10-25T00:15:00Z")  # 75 minutes, over the hour the clocks go back
+    late = said(built(app.db, at("2026-10-25T01:30:00Z")))
+    assert [" on 25 Oct 2026 at 01:15: " in words for words in late] == [True] * 6
 
 
 def test_what_breaks_most_is_ranked_by_how_often_with_the_time_in_all(app):
@@ -295,13 +325,21 @@ def test_the_watchdog_and_prometheus_own_alerts_are_in_no_count(app):
 
 
 def test_an_empty_history_says_so_in_every_section(app):
-    sections = built(app.db)
+    sections = built(seeded(app, []))
     assert [drawn(one) for one in sections] == [[]] * 6
     assert not any("note" in one for one in sections)
     page = app.web.get("/reports")
     assert page.status_code == 200
     for one in sections:
         assert one["empty"] != "Nothing to show yet." and one["empty"] in page.text
+        assert "read" not in one["empty"]
+
+
+def test_a_history_never_read_is_no_all_clear(app):
+    sections = built(app.db)
+    said = " Alertmanager has not been read yet."
+    assert [one["empty"].endswith(said) for one in sections] == [True] * 6
+    assert app.web.get("/reports").text.count(said.strip()) == 6
 
 
 def test_the_page_has_its_tab_and_the_phone_is_sent_the_same_sections(app, request, monkeypatch):

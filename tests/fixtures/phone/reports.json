@@ -95,7 +95,7 @@
         }
       ],
       "figuresLabel": "Show the figures",
-      "note": "Whole weeks, Monday to Sunday, by when an alert began."
+      "note": "Whole weeks, Monday to Sunday, by when an alert began. A week Alertmanager could not be read in looks like a quiet one."
     },
     {
       "kind": "bars",
@@ -201,7 +201,7 @@
       "kind": "bars",
       "title": "When alerts fire",
       "note": "The hour each of 9 alerts since 9 Jun 2026 began, in Europe/London time.",
-      "empty": "Nothing has fired yet.",
+      "empty": "No alert is in the history yet.",
       "rows": [
         {
           "label": "00:00",
@@ -353,7 +353,7 @@
       "kind": "bars",
       "title": "By severity",
       "note": "All 9 alerts since 9 Jun 2026.",
-      "empty": "Nothing has fired yet.",
+      "empty": "No alert is in the history yet.",
       "rows": [
         {
           "label": "Critical",

@@ -6,10 +6,12 @@ keeps a severity of ``none`` out, the Watchdog with it); it is left out here as 
 severity and by the Watchdog's name. Whether an alert was silenced or sent to nobody is not kept,
 so those are counted with the rest.
 
-The history begins at the earliest last sighting it holds, not at the oldest start: an alert can
-have fired for months before the first read. It ends at the last good read, so a time nobody
-could read Alertmanager is never counted as a quiet one. A gap in reading that is over is not
-kept anywhere: what fired and cleared inside it is in no count."""
+The history begins where reading is first known of, the earliest last sighting it holds or the
+start of the unbroken reading going on now, and not at the oldest start: an alert can have fired
+for months before the first read. It ends at the last good read, and every section says so when
+that is over an hour ago, so a time nobody could read Alertmanager is never an all-clear. A gap
+in reading that is over is kept nowhere: what fired and cleared inside it is in no count, and the
+week chart says it cannot tell such a week from a quiet one."""
 
 from __future__ import annotations
 
@@ -42,7 +44,7 @@ LASTED_SAID = [
     "6 to 24 hours",
     "24 hours or more",
 ]
-NOTHING = "Nothing has fired yet."
+NOTHING = "No alert is in the history yet."
 STALE = dt.timedelta(hours=1)  # the finest figure here is by the hour
 
 
@@ -159,7 +161,8 @@ def weekly(every: list[Firing], first: dt.date, today: dt.date) -> dict[str, Any
         start = dt.date.fromisoformat(drawn[0])
         end = dt.date.fromisoformat(drawn[-1]) + dt.timedelta(weeks=1)
         note = "Whole weeks, Monday to Sunday, by when an alert began."
-        one["note"] = note + storm([f for f in every if start <= f.day < end], start, end)
+        note += storm([f for f in every if start <= f.day < end], start, end)
+        one["note"] = note + " A week Alertmanager could not be read in looks like a quiet one."
     return one
 
 
@@ -241,15 +244,16 @@ def build(
     """Every section, the most telling first, from one read on the connection ``mount`` gives.
     ``now`` is for a test that must not hang on the clock."""
     zone = ZoneInfo(tz)
-    now = known = (now or dt.datetime.now(dt.timezone.utc)).astimezone(zone)
-    read = con.execute("SELECT value FROM kv WHERE key = 'read'").fetchone()
-    if read and json.loads(read["value"]):
-        known = min(now, dt.datetime.fromisoformat(json.loads(read["value"])).astimezone(zone))
-    today = known.date()
+    now = (now or dt.datetime.now(dt.timezone.utc)).astimezone(dt.timezone.utc)
+    rows = con.execute("SELECT key, value FROM kv WHERE key IN ('read', 'reading_since')")
+    kept = {r["key"]: json.loads(r["value"]) for r in rows}
+    # both in UTC: two times in one zone are taken apart by the clock on the wall
+    known = min(now, dt.datetime.fromisoformat(kept["read"])) if kept.get("read") else None
+    today = (known or now).astimezone(zone).date()
     every = firings(con, zone, watchdog)
-    first = today
-    if every:
-        first = dt.datetime.fromisoformat(min(f.seen for f in every)).astimezone(zone).date()
+    # an alert still firing was last seen a moment ago, so the reading going on now counts too
+    began = [f.seen for f in every] + ([kept["reading_since"]] if kept.get("reading_since") else [])
+    first = dt.datetime.fromisoformat(min(began)).astimezone(zone).date() if began else today
     sections = [
         months(every, first, today),
         weekly(every, first, today),
@@ -258,11 +262,18 @@ def build(
         hours(every, first, today, tz),
         severities(every, first, today),
     ]
-    if now - known > STALE:  # a failed read is never a quiet hour: the figures stop where it did
-        late = f" Alertmanager was last read on {dmy(today)} at {known:%H:%M}, and nothing after"
-        for one in sections:
-            if "note" in one:
-                one["note"] += late + " that is counted."
+    late = ""  # a failed read is never an all-clear: the figures stop where reading did
+    if known is None:
+        late = "Alertmanager has not been read yet."
+    elif now - known > STALE:
+        at = known.astimezone(zone)
+        late = f"Alertmanager was last read on {dmy(at.date())} at {at:%H:%M}:"
+        late += " what has fired since is not known."
+    for one in sections if late else ():
+        where = "note" if "note" in one else "empty"
+        one[where] = f"{one[where]} {late}"
+        for panel in one.get("panels", ()):
+            panel["emptyText"] = one["empty"]
     return sections
 
 

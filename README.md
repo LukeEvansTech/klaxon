@@ -32,7 +32,8 @@ A push message says what was wrong when it was sent. Klaxon shows what still is.
   again is counted again, and the `Watchdog` never is. A note under each chart says what it covers.
   It names a storm: ten or more firings of one rule in one day that are a third or more of what
   the chart counts, when that covers a week or more. The figures stop at the last good read, and
-  what fired and cleared while Alertmanager could not be read is in no count.
+  every note says so when that is over an hour ago. What fired and cleared while Alertmanager
+  could not be read is in no count.
 - **Notifications** are Alertmanager's own: its routes still decide what is sent, how it is grouped
   and how often it repeats. A critical alert is time-sensitive, one that clears makes no sound and
   replaces the alert that said it fired.
